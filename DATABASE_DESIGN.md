@@ -267,4 +267,14 @@ CREATE TABLE village_contacts (
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(village, district, state)
 );
+
+-- 11. Pradhan Notifications Table (Phase 7)
+CREATE TABLE pradhan_notifications (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    village_contact_id UUID NOT NULL REFERENCES village_contacts(id) ON DELETE CASCADE,
+    batch_id UUID NOT NULL,
+    claim_count INT NOT NULL,
+    message VARCHAR(500) NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
 ```

@@ -1,23 +1,29 @@
 import { openDB, DBSchema } from "idb";
 
+export interface OfflineReport {
+  id: string;
+  // Phase 6.4 — when set, this offline submission is confirming an existing
+  // weather-triggered draft (status=pending_farmer_confirmation) rather than
+  // creating a new report. Passed straight through to the backend on sync.
+  draft_id?: string | null;
+  crop_type: string;
+  incident_type: string;
+  village: string;
+  district: string;
+  state: string;
+  lat: number;
+  lng: number;
+  incident_time: string;
+  description: string;
+  file_buffer: ArrayBuffer;
+  file_type: string;
+  timestamp: number;
+}
+
 interface FasalRakshakDB extends DBSchema {
   "offline-reports": {
     key: string;
-    value: {
-      id: string;
-      crop_type: string;
-      incident_type: string;
-      village: string;
-      district: string;
-      state: string;
-      lat: number;
-      lng: number;
-      incident_time: string;
-      description: string;
-      file_buffer: ArrayBuffer;
-      file_type: string;
-      timestamp: number;
-    };
+    value: OfflineReport;
   };
 }
 
@@ -34,7 +40,7 @@ export async function initDB() {
   });
 }
 
-export async function saveOfflineReport(report: any) {
+export async function saveOfflineReport(report: OfflineReport) {
   const db = await initDB();
   await db.put(STORE_NAME, report);
 }

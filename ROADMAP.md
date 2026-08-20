@@ -106,27 +106,48 @@
 ---
 
 ## Phase 7: PMFBY Handoff & Village Pradhan Notification
-- [ ] Add village/local-administrative-unit and Pradhan (village head) contact data to the schema if not already present.
-- [ ] Generate a "Verification Certificate" (structured JSON, optionally PDF) on official claim verification, detailing claim ID, farmer details, crop/incident type, AI confidence breakdown, evidence reference, weather correlation summary, official's decision/remarks, and timestamp.
-- [ ] Create endpoint for an official to export/download a verification certificate for a claim.
-- [ ] Build batch compilation mechanism for newly-verified claims, structured for PMFBY office handoff (data export only, no payment action).
-- [ ] Generate Pradhan notification record when a farmer's claim is added to a verified batch, enabling the Pradhan to flag missing farmers.
-- [ ] **7.1 — Schema: Village & Pradhan Contact Data**
-  - [ ] `village_contacts` table (or equivalent fields): village name, district, Pradhan name, Pradhan contact info.
-  - [ ] Farms/reports linked to their village.
-  - [ ] Seeded with realistic test data.
-  - [ ] Done when: the table exists, is populated, and a report correctly joins to its village's Pradhan contact.
-- [ ] **7.2 — Verification Certificate Generation**
-  - [ ] On official claim verification, generate a structured JSON record (claim ID, farmer details, crop/incident type, AI confidence breakdown, evidence reference, weather correlation, official's decision + remarks, timestamp).
-  - [ ] `GET /api/reports/{id}/certificate` endpoint added.
-  - [ ] Done when: verifying a test claim produces a real certificate with real data, retrievable via the endpoint.
-- [ ] **7.3 — Batch Compilation for PMFBY Handoff**
-  - [ ] Endpoint/job compiling newly-verified claims into a batch dataset structured for PMFBY office handoff — data export only, no payment/disbursement logic.
-  - [ ] Done when: a test batch compilation produces a correct dataset of verified claims.
-- [ ] **7.4 — Pradhan Notification Record**
-  - [ ] Notification record generated and associated with the correct village's Pradhan when a farmer's claim is added to a verified batch — in-app/DB record only, no real SMS/email integration in this phase.
-  - [ ] Done when: a test batch compilation produces a correctly-associated Pradhan notification record.
+- [x] Add village/local-administrative-unit and Pradhan (village head) contact data to the schema if not already present.
+- [x] Generate a "Verification Certificate" (structured JSON, optionally PDF) on official claim verification, detailing claim ID, farmer details, crop/incident type, AI confidence breakdown, evidence reference, weather correlation summary, official's decision/remarks, and timestamp.
+- [x] Create endpoint for an official to export/download a verification certificate for a claim.
+- [x] Build batch compilation mechanism for newly-verified claims, structured for PMFBY office handoff (data export only, no payment action).
+- [x] Generate Pradhan notification record when a farmer's claim is added to a verified batch, enabling the Pradhan to flag missing farmers.
+- [x] **7.1 — Schema: Village & Pradhan Contact Data**
+  - [x] `village_contacts` table (or equivalent fields): village name, district, Pradhan name, Pradhan contact info.
+  - [x] Farms/reports linked to their village.
+  - [x] Seeded with realistic test data.
+  - [x] Done when: the table exists, is populated, and a report correctly joins to its village's Pradhan contact.
+- [x] **7.2 — Verification Certificate Generation**
+  - [x] On official claim verification, generate a structured JSON record (claim ID, farmer details, crop/incident type, AI confidence breakdown, evidence reference, weather correlation, official's decision + remarks, timestamp).
+  - [x] `GET /api/reports/{id}/certificate` endpoint added.
+  - [x] Done when: verifying a test claim produces a real certificate with real data, retrievable via the endpoint.
+- [x] **7.3 — Batch Compilation for PMFBY Handoff**
+  - [x] Endpoint/job compiling newly-verified claims into a batch dataset structured for PMFBY office handoff — data export only, no payment/disbursement logic.
+  - [x] Done when: a test batch compilation produces a correct dataset of verified claims.
+- [x] **7.4 — Pradhan Notification Record**
+  - [x] Notification record generated and associated with the correct village's Pradhan when a farmer's claim is added to a verified batch — in-app/DB record only, no real SMS/email integration in this phase.
+  - [x] Done when: a test batch compilation produces a correctly-associated Pradhan notification record.
 
 ---
 
 > **Note on AI Auto-Judgment:** The auto-judgment thresholds (auto-approve ≥80-85% confidence with no anomaly flags, auto-reject ≤30-40% confidence or critical anomaly flag, middle band requires human review) are an existing, intentional design decision established in Phase 2. They apply to these phases as well and do not require duplicate implementation.
+
+---
+
+## Phase 8: Offline-First Synchronization & Drone Image Processing
+- [ ] Implement Offline Mode (IndexedDB) for Farmer PWA.
+- [ ] Build Background Sync mechanism for delayed claim submissions.
+- [ ] Expand Evidence schema to accept multispectral (NDVI) drone imagery.
+- [ ] Upgrade AI engine to cross-reference drone imagery with smartphone photos.
+- [ ] **8.1 — Offline Data Storage (Farmer PWA)**
+  - [ ] Configure IndexedDB to cache GPS, timestamps, and drafted claims locally when offline.
+  - [ ] Done when: A farmer can fill out a form and capture evidence without internet access.
+- [ ] **8.2 — Background Synchronization Engine**
+  - [ ] Implement Service Worker sync queue to automatically push cached claims when connectivity is restored.
+  - [ ] Done when: An offline claim is automatically uploaded to the backend upon network reconnection.
+- [ ] **8.3 — Multispectral Evidence Schema**
+  - [ ] Add `drone_image_url` and `ndvi_score` fields to the `evidence` and `loss_reports` schema.
+  - [ ] Done when: Database and API accept drone metadata as a valid upload type.
+- [ ] **8.4 — AI Cross-Reference Upgrade**
+  - [ ] Update the AI auto-judgment pipeline to factor in NDVI scores and validate ground photos against overhead drone imagery.
+  - [ ] Done when: The confidence score successfully recalculates using combined smartphone + drone data.
+

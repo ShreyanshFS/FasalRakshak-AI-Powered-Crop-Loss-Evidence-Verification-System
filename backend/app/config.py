@@ -37,6 +37,19 @@ class Settings(BaseSettings):
 
     # Open-Meteo
     open_meteo_base_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    # NEW — Phase 6 Task 1: current/forecast endpoint for proactive polling
+    # (open_meteo_base_url above stays as-is — it's the historical archive API
+    # used by weather_service.py for post-hoc correlation on filed claims).
+    open_meteo_forecast_url: str = "https://api.open-meteo.com/v1/forecast"
+
+    # NEW — Phase 6 Task 1: proactive weather monitoring background job
+    weather_poll_interval_seconds: int = 3600  # poll every hour
+    weather_grid_size_degrees: float = 0.5  # ~55km grid cells used to cluster farms into "regions"
+    weather_event_radius_km: float = 35.0  # Task 2: farms within this radius of an event are matched
+    weather_severe_rainfall_mm: float = 50.0  # daily/current rainfall that triggers a flood signal
+    weather_severe_wind_kmh: float = 60.0  # triggers a windstorm/cyclone signal
+    weather_severe_heat_c: float = 42.0  # triggers a heat/drought-risk signal
+    weather_severe_frost_c: float = 2.0  # triggers a frost/cold-snap signal
 
     # Phase 5.3 — brute-force protection
     login_fail_limit: int = 5

@@ -1,5 +1,14 @@
 # CHANGELOG: FasalRakshak
 
+## [1.2.0-phase7-pmfby-handoff] - 2026-08-20
+
+### Added
+- Completed Phase 7 (PMFBY Handoff & Village Pradhan Notification).
+- Added `VillageContact` and `PradhanNotification` schemas and seed data (7.1).
+- Implemented Verification Certificate Generation (PDF) and the `GET /api/reports/{id}/certificate` endpoint (7.2).
+- Built PMFBY batch compilation data export service and the `POST /api/reports/batch-export` endpoint (7.3).
+- Implemented Pradhan notification record generation upon batch verification (7.4).
+
 ## [1.1.0-phase5-auth] - 2026-08-18
 
 ### Added

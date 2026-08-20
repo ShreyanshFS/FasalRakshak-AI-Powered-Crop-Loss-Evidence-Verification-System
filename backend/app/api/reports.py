@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import Response
 from geoalchemy2.shape import from_shape
 from PIL import Image, UnidentifiedImageError
 from shapely.geometry import Point
@@ -35,10 +36,15 @@ from app.schemas.geo import GeoCluster, WeatherSummary
 from app.schemas.report import (
     AIAssessmentOut,
     AnomalyFlagOut,
+    BatchExportRequest,
+    BatchExportResponse,
     LocationOut,
     LossReportOut,
     ReportSubmitResponse,
 )
+from app.services.certificate_service import generate_certificate_pdf
+from app.services.draft_claim_service import DRAFT_STATUS
+from app.services.pmfby_export_service import compile_pmfby_batch
 from app.services.storage_service import generate_presigned_get_url, upload_bytes
 from app.workers.consumer import publish_ai_event
 
@@ -46,6 +52,10 @@ router = APIRouter(prefix="/reports", tags=["Loss Reports"])
 log = logging.getLogger(__name__)
 
 VALID_STATUSES = {"verified", "rejected", "more_info_required", "under_review"}
+
+# Phase 7.2 — a certificate can only be issued once a claim is actually approved,
+# whether by the AI auto-verdict or an official's manual review.
+CERTIFICATE_ELIGIBLE_STATUSES = {"verified", "auto_approved"}
 
 # Canonical incident types — must match the farmer dropdown and GIS map legend exactly.
 # CV model coverage: Flood/Pest are partially covered; Drought/Hail/Fire/Frost/Cyclone/Landslide
@@ -152,6 +162,9 @@ async def get_geo_summary(
       - Average rainfall_mm, anomaly_score from weather_events
     Returns real weather data — never placeholders.
     """
+    # Phase 6 Task 3: :draft_status excludes weather-triggered drafts
+    # (pending_farmer_confirmation) from every subquery here — unconfirmed
+    # drafts shouldn't appear as clusters on the official map either.
     sql = text("""
         WITH cluster_base AS (
             SELECT
@@ -171,6 +184,7 @@ async def get_geo_summary(
                  JOIN loss_reports lr2 ON we2.loss_report_id = lr2.id
                  JOIN farms f2 ON lr2.farm_id = f2.id
                  WHERE f2.district = f.district AND f2.village = f.village
+                   AND lr2.status != :draft_status
                  ORDER BY we2.id DESC LIMIT 1
                 ) AS event_type,
                 -- Dominant incident_type by count
@@ -178,12 +192,14 @@ async def get_geo_summary(
                  FROM loss_reports lr3
                  JOIN farms f3 ON lr3.farm_id = f3.id
                  WHERE f3.district = f.district AND f3.village = f.village
+                   AND lr3.status != :draft_status
                  GROUP BY lr3.incident_type
                  ORDER BY COUNT(*) DESC LIMIT 1
                 ) AS dominant_incident_type
             FROM loss_reports lr
             JOIN farms f ON lr.farm_id = f.id
             LEFT JOIN weather_events we ON we.loss_report_id = lr.id
+            WHERE lr.status != :draft_status
             GROUP BY f.district, f.village
         )
         SELECT *
@@ -191,7 +207,7 @@ async def get_geo_summary(
         ORDER BY report_count DESC
     """)
 
-    result = await db.execute(sql)
+    result = await db.execute(sql, {"draft_status": DRAFT_STATUS})
     rows = result.mappings().all()
 
     clusters: list[GeoCluster] = []
@@ -246,9 +262,17 @@ async def get_loss_reports(
     _current_user: User = Depends(require_role("official", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """GET /api/reports — Official inbox, ordered newest first."""
+    """
+    GET /api/reports — Official inbox, ordered newest first.
+
+    Phase 6 Task 3: weather-triggered drafts (status=pending_farmer_confirmation)
+    are excluded here — they haven't been confirmed by the farmer with GPS +
+    photo evidence yet, so they're not real submissions for officials to review.
+    They remain visible to the farmer via GET /api/reports/me.
+    """
     result = await db.execute(
         select(LossReport)
+        .where(LossReport.status != DRAFT_STATUS)
         .options(
             selectinload(LossReport.farmer),
             selectinload(LossReport.farm),
@@ -309,11 +333,36 @@ async def submit_loss_report(
     lng: float = Form(...),
     incident_time: str = Form(...),   # ISO-8601 string
     description: str = Form("", max_length=1000),
+    draft_id: uuid.UUID | None = Form(None),
     file: UploadFile = File(...),
     current_user: User = Depends(require_role("farmer")),
     db: AsyncSession = Depends(get_db),
 ):
-    """POST /api/reports/submit — Farmer submits a new loss report with evidence image."""
+    """
+    POST /api/reports/submit — Farmer submits a new loss report with evidence image.
+
+    Phase 6 Task 4: if draft_id is provided, this confirms an existing
+    weather-triggered draft (status=pending_farmer_confirmation) instead of
+    creating a brand-new LossReport — the draft row's id, farm_id, and crop_id
+    are preserved; the farmer's real GPS + photo evidence overwrite the
+    pre-filled placeholder values.
+    """
+    existing_draft: LossReport | None = None
+    if draft_id is not None:
+        draft_result = await db.execute(
+            select(LossReport).where(
+                LossReport.id == draft_id,
+                LossReport.farmer_id == current_user.id,
+                LossReport.status == DRAFT_STATUS,
+            )
+        )
+        existing_draft = draft_result.scalar_one_or_none()
+        if existing_draft is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pending draft not found, already confirmed, or not yours.",
+            )
+
     # ── Validate declared content-type (cheap first check, client-controlled —
     # NOT trusted alone, see magic-byte check below) ─────────────────────────
     if file.content_type not in {"image/jpeg", "image/jpg", "image/png", "image/webp"}:
@@ -373,21 +422,37 @@ async def submit_loss_report(
             detail="incident_time must be a valid ISO-8601 datetime string.",
         )
 
-    # ── Create LossReport record ─────────────────────────────────────────────
-    loss_report = LossReport(
-        farmer_id=current_user.id,
-        farm_id=farm.id,
-        crop_id=crop.id,
-        incident_type=incident_type,
-        incident_time=parsed_time,
-        description=description,
-        location=from_shape(Point(lng, lat), srid=4326),
-        status="submitted",
-        priority="medium",
-        confidence_score=0.00,
-    )
-    db.add(loss_report)
-    await db.flush()   # get loss_report.id before commit
+    # ── Create or confirm LossReport record ──────────────────────────────────
+    if existing_draft is not None:
+        # Confirming a weather-triggered draft: keep its id (and any linked
+        # WeatherEvent / notification rows tied to that id), overwrite the
+        # pre-filled placeholder fields with the farmer's real submission.
+        loss_report = existing_draft
+        loss_report.farm_id = farm.id
+        loss_report.crop_id = crop.id
+        loss_report.incident_type = incident_type
+        loss_report.incident_time = parsed_time
+        loss_report.description = description
+        loss_report.location = from_shape(Point(lng, lat), srid=4326)
+        loss_report.status = "submitted"
+        loss_report.priority = "medium"
+        loss_report.confidence_score = 0.00
+        await db.flush()
+    else:
+        loss_report = LossReport(
+            farmer_id=current_user.id,
+            farm_id=farm.id,
+            crop_id=crop.id,
+            incident_type=incident_type,
+            incident_time=parsed_time,
+            description=description,
+            location=from_shape(Point(lng, lat), srid=4326),
+            status="submitted",
+            priority="medium",
+            confidence_score=0.00,
+        )
+        db.add(loss_report)
+        await db.flush()   # get loss_report.id before commit
 
     # ── Upload image to MinIO ────────────────────────────────────────────────
     # 5.4.3: read in bounded chunks so an oversized upload can't be fully
@@ -442,7 +507,11 @@ async def submit_loss_report(
 
     return StandardResponse(
         status="success",
-        message="Loss report submitted. AI verification is in progress.",
+        message=(
+            "Draft confirmed. AI verification is in progress."
+            if existing_draft is not None
+            else "Loss report submitted. AI verification is in progress."
+        ),
         data=ReportSubmitResponse(
             id=loss_report.id,
             confidence_score=0.00,
@@ -492,4 +561,91 @@ async def update_report_status(
             "status": new_status,
             "remarks": remarks,
         },
+    )
+
+
+@router.post("/batch-export", response_model=StandardResponse[BatchExportResponse])
+async def batch_export_pmfby_handoff(
+    body: BatchExportRequest,
+    current_user: User = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    POST /api/reports/batch-export - Phase 7.3.
+    Compiles newly verified claims into a structured PMFBY handoff dataset.
+
+    This is a data export only. It performs no payment, disbursement, or final
+    insurance settlement action.
+    """
+    try:
+        batch = await compile_pmfby_batch(
+            db,
+            state=body.state,
+            district=body.district,
+            date_range=body.date_range,
+            exported_by=current_user,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    return StandardResponse(
+        status="success",
+        message="PMFBY handoff batch compiled. No payment action was performed.",
+        data=batch,
+    )
+
+
+@router.get("/{report_id}/certificate")
+async def get_report_certificate(
+    report_id: uuid.UUID,
+    current_user: User = Depends(require_role("farmer", "official", "admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    GET /api/reports/{report_id}/certificate — Phase 7.2.
+    Generates a PMFBY-handoff PDF certificate for an approved claim.
+    Farmers may only fetch their own reports; officials/admins can fetch any.
+    """
+    result = await db.execute(
+        select(LossReport)
+        .where(LossReport.id == report_id)
+        .options(
+            selectinload(LossReport.farmer),
+            selectinload(LossReport.farm).selectinload(Farm.village_contact),
+            selectinload(LossReport.crop),
+            selectinload(LossReport.ai_assessments),
+        )
+    )
+    report = result.scalar_one_or_none()
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+
+    if current_user.role == "farmer" and report.farmer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only access certificates for your own reports.",
+        )
+
+    if report.status not in CERTIFICATE_ELIGIBLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Certificate not available — claim status is '{report.status}'. "
+                f"Must be one of {CERTIFICATE_ELIGIBLE_STATUSES} to issue a certificate."
+            ),
+        )
+
+    pdf_bytes = generate_certificate_pdf(
+        report=report,
+        farmer=report.farmer,
+        farm=report.farm,
+        crop=report.crop,
+        village_contact=report.farm.village_contact,
+    )
+
+    filename = f"fasalrakshak-certificate-{report.id.hex[:12]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

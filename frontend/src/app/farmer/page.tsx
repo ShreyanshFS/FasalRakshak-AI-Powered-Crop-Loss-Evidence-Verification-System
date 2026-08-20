@@ -1,12 +1,18 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw } from "lucide-react";
 import Link from "next/link";
 import { api, apiService } from "@/lib/api";
 import { saveOfflineReport, getOfflineReports, removeOfflineReport } from "@/lib/db";
 
 export default function FarmerPortal() {
+  const searchParams = useSearchParams();
+  // Phase 6.4 — set when arriving from a weather-triggered draft claim
+  // (claims/page.tsx's DraftClaimCard links here as /farmer?draft_id=...).
+  const draftId = searchParams.get("draft_id");
+
   const [step, setStep] = useState(1);
   const [isLocating, setIsLocating] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -158,6 +164,9 @@ export default function FarmerPortal() {
         formData.append("lat", report.lat.toString());
         formData.append("lng", report.lng.toString());
         formData.append("incident_time", report.incident_time);
+        if (report.draft_id) {
+          formData.append("draft_id", report.draft_id);
+        }
         
         // Reconstruct File from ArrayBuffer
         const file = new File([report.file_buffer], "evidence.jpg", { type: report.file_type });
@@ -194,6 +203,9 @@ export default function FarmerPortal() {
         formData.append("lng", location.lng.toString());
         formData.append("incident_time", now);
         formData.append("file", imageFile);
+        if (draftId) {
+          formData.append("draft_id", draftId);
+        }
 
         await apiService.submitReport(formData);
       } else {
@@ -201,6 +213,7 @@ export default function FarmerPortal() {
         const buffer = await imageFile.arrayBuffer();
         await saveOfflineReport({
           id: crypto.randomUUID(),
+          draft_id: draftId,
           crop_type: cropType,
           incident_type: incidentType,
           village, district, state,
@@ -250,6 +263,13 @@ export default function FarmerPortal() {
         <h2 className="text-2xl font-display font-bold text-white">
           Report Crop Loss
         </h2>
+
+        {draftId && (
+          <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-sm">
+            <AlertCircle size={16} />
+            Confirming a weather-detected draft claim — add your photo and GPS to submit it.
+          </div>
+        )}
 
         {step === 1 && (
           <div className="space-y-6 flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4">

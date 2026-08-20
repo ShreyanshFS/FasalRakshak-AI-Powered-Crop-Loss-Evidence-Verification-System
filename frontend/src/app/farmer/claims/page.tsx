@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiService, LossReportOut } from "@/lib/api";
-import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Cpu, Calendar } from "lucide-react";
+import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Cpu, Calendar, CloudRain, ChevronRight } from "lucide-react";
 import Link from "next/link";
+import { SyncStatusPanel } from "@/components/SyncStatusPanel";
 
 export default function FarmerClaimsPage() {
   const [hasToken, setHasToken] = useState(false);
@@ -32,6 +33,8 @@ export default function FarmerClaimsPage() {
       </header>
 
       <div className="flex-1 p-6 flex flex-col gap-4 overflow-y-auto">
+        <SyncStatusPanel />
+
         {isLoading ? (
           <div className="flex flex-col items-center justify-center flex-1 space-y-4">
             <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
@@ -44,9 +47,32 @@ export default function FarmerClaimsPage() {
             <p className="text-red-400 text-sm mt-2">{(error as any)?.message || "Authentication or network error"}</p>
           </div>
         ) : claims && claims.length > 0 ? (
-          claims.map((claim) => (
-            <ClaimCard key={claim.id} claim={claim} />
-          ))
+          <>
+            {(() => {
+              const drafts = claims.filter((c) => c.status === "pending_farmer_confirmation");
+              const rest = claims.filter((c) => c.status !== "pending_farmer_confirmation");
+              return (
+                <>
+                  {drafts.length > 0 && (
+                    <section className="mb-2">
+                      <h2 className="text-sm font-semibold text-amber-400 flex items-center gap-1.5 mb-3">
+                        <CloudRain size={14} />
+                        Pending Confirmation ({drafts.length})
+                      </h2>
+                      <div className="flex flex-col gap-3">
+                        {drafts.map((claim) => (
+                          <DraftClaimCard key={claim.id} claim={claim} />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {rest.map((claim) => (
+                    <ClaimCard key={claim.id} claim={claim} />
+                  ))}
+                </>
+              );
+            })()}
+          </>
         ) : (
           <div className="flex flex-col items-center justify-center flex-1 text-center">
             <AlertCircle className="text-zinc-600 mb-4" size={48} />
@@ -56,6 +82,29 @@ export default function FarmerClaimsPage() {
         )}
       </div>
     </main>
+  );
+}
+
+function DraftClaimCard({ claim }: { claim: LossReportOut }) {
+  // Points to the real submission wizard at /farmer (frontend/src/app/farmer/page.tsx),
+  // not /farmer/submit — that route never existed. draft_id is read there via
+  // useSearchParams and threaded through both the online and offline submit paths.
+  return (
+    <Link
+      href={`/farmer?draft_id=${claim.id}`}
+      className="bg-amber-500/5 border border-amber-500/30 rounded-xl p-4 flex justify-between items-center hover:bg-amber-500/10 transition-colors"
+    >
+      <div>
+        <h3 className="font-semibold text-white">{claim.crop_type} — possible loss detected</h3>
+        <p className="text-xs text-zinc-400 flex items-center gap-1 mt-1">
+          <Calendar size={12} /> {new Date(claim.incident_time).toLocaleDateString()}
+        </p>
+        <p className="text-xs text-amber-400 mt-1.5">
+          Weather event matched near your farm — add a photo to confirm this claim
+        </p>
+      </div>
+      <ChevronRight className="text-amber-400 shrink-0" size={20} />
+    </Link>
   );
 }
 

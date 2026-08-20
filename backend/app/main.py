@@ -1,6 +1,7 @@
 """
 FasalRakshak FastAPI Application — main entry point.
-Wires together: DB init, MinIO bucket setup, Redis Stream consumer, CORS, and all routers.
+Wires together: DB init, MinIO bucket setup, Redis Stream consumer, weather
+monitor, CORS, and all routers.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from app.db.init_db import init_db
 from app.middleware import GlobalRateLimitMiddleware
 from app.services.storage_service import ensure_bucket_exists
 from app.workers.consumer import run_consumer
+from app.workers.weather_monitor import run_weather_monitor
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -25,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup: init DB, MinIO bucket, Redis consumer. Shutdown: cancel consumer."""
+    """Startup: init DB, MinIO bucket, Redis consumer, weather monitor. Shutdown: cancel both."""
     logger.info("FasalRakshak API starting up...")
 
     # 1. Create PostgreSQL tables + extensions
@@ -43,14 +45,20 @@ async def lifespan(app: FastAPI):
     consumer_task = asyncio.create_task(run_consumer("worker-1"))
     logger.info("Redis Stream consumer started.")
 
+    # 4. Launch proactive weather monitor as background task — Phase 6 Task 1
+    weather_monitor_task = asyncio.create_task(run_weather_monitor())
+    logger.info("Weather monitor started.")
+
     yield
 
     # Shutdown
     consumer_task.cancel()
-    try:
-        await consumer_task
-    except asyncio.CancelledError:
-        pass
+    weather_monitor_task.cancel()
+    for task in (consumer_task, weather_monitor_task):
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     logger.info("FasalRakshak API shut down cleanly.")
 
 
