@@ -94,7 +94,7 @@ export function SyncStatusPanel() {
 
   const handleDiscard = async (localId: string) => {
     const confirmed = window.confirm(
-      "Discard this claim? It has not been sent to the server and this cannot be undone."
+      t("Discard this unsent claim permanently?", "यह अधूरा दावा हमेशा के लिए हटाएँ?")
     );
     if (!confirmed) return;
     await deleteOfflineClaim(localId);
@@ -105,7 +105,7 @@ export function SyncStatusPanel() {
     <section className="rounded-lg border border-border p-4 mb-4">
       <div className="flex items-center justify-between mb-3">
         <h2 className="font-outfit text-base font-semibold">
-          On this device ({claims.length})
+          {t("On this device", "इस डिवाइस पर")} ({claims.length})
         </h2>
         <button
           type="button"
@@ -113,7 +113,7 @@ export function SyncStatusPanel() {
           disabled={isRetrying}
           className="text-sm px-3 py-1 rounded-md border border-border hover:bg-muted disabled:opacity-50"
         >
-          {isRetrying ? "Retrying…" : "Retry now"}
+          {isRetrying ? t("Retrying…", "फिर कोशिश हो रही है…") : t("Retry now", "फिर कोशिश करें")}
         </button>
       </div>
 
@@ -131,7 +131,10 @@ export function SyncStatusPanel() {
                 {claim.village}, {claim.district}
               </p>
               {claim.syncStatus === "failed" && claim.lastError && (
-                <p className="text-xs text-red-600 mt-1">{claim.lastError}</p>
+                <p className="text-xs text-red-600 mt-1">{t(claim.lastError, /401|403|auth|session|sign in/i.test(claim.lastError)
+                    ? "मूल खाते से फिर लॉग इन करें।"
+                    : /4\d\d/.test(claim.lastError) ? "दावा स्वीकार नहीं हुआ। फ़ोटो और जानकारी जाँचें।"
+                    : "अपलोड नहीं हुआ। इंटरनेट जाँचकर फिर कोशिश करें।")}</p>
               )}
             </div>
             <div className="flex flex-col items-end gap-2 shrink-0">

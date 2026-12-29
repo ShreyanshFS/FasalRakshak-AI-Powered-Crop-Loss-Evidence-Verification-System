@@ -37,6 +37,10 @@ function AccountForm() {
       const status = isAxiosError(err) ? err.response?.status : undefined;
       if (status === 401) {
         setError(t("Incorrect phone number or password.", "फ़ोन नंबर या पासवर्ड गलत है।"));
+      } else if (status === 422) {
+        setError(t("Check your phone number and password length.", "फ़ोन नंबर और पासवर्ड की लंबाई जाँचें।"));
+      } else if (status === 429) {
+        setError(t("Too many attempts. Try again later.", "बहुत ज़्यादा प्रयास हुए। बाद में फिर कोशिश करें।"));
       } else {
         setError(t("Could not reach the server. Please try again.", "सर्वर से संपर्क नहीं हुआ। दोबारा कोशिश करें।"));
       }
@@ -59,27 +63,27 @@ function AccountForm() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">{t("Phone Number", "फ़ोन नंबर")}</label>
+            <label htmlFor="account-tel" className="text-sm font-medium text-zinc-300">{t("Phone Number", "फ़ोन नंबर")}</label>
             <input
-              type="tel"
+              type="tel" id="account-tel"
               required
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              placeholder="Enter phone number"
+              placeholder={t("Enter phone number", "फ़ोन नंबर डालें")}
               autoComplete="tel"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">{t("Password", "पासवर्ड")}</label>
+            <label htmlFor="account-password" className="text-sm font-medium text-zinc-300">{t("Password", "पासवर्ड")}</label>
             <input
-              type="password"
+              type="password" id="account-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              placeholder="Enter password"
+              placeholder={t("Enter password", "पासवर्ड डालें")}
               autoComplete="current-password"
             />
           </div>
@@ -94,7 +98,7 @@ function AccountForm() {
         </form>
 
         <p className="text-sm text-zinc-400 mt-6 text-center">
-          Don&apos;t have an account?{" "}
+          {t("Need an account?", "खाता नहीं है?")}{" "}
           <Link
             href={redirectTarget ? `/register?redirect=${encodeURIComponent(redirectTarget)}` : "/register"}
             className="text-emerald-400 hover:text-emerald-300 font-medium"

@@ -99,6 +99,9 @@ export default function OfficialDashboard() {
     onSuccess: ({ blob, filename }) => downloadBlob(blob, filename),
   });
 
+  const [query, setQuery] = useState("");
+  const visible = reports?.filter(r => [r.farmer_name, r.id, r.village, r.district, r.crop_type]
+    .some(value => value.toLowerCase().includes(query.trim().toLowerCase())));
   const selectedReport = reports?.find(r => r.id === selectedReportId) || null;
 
   const handleStatusUpdate = (status: string) => {
@@ -115,7 +118,7 @@ export default function OfficialDashboard() {
   return (
     <div className="flex h-[calc(100dvh-2rem)] bg-background text-foreground overflow-hidden">
       {/* LEFT SIDEBAR: Inbox */}
-      <aside className="w-96 border-r border-border bg-card flex flex-col z-10 shadow-2xl relative">
+      <aside className={`w-full md:w-80 lg:w-96 shrink-0 border-r border-border bg-card flex-col z-10 shadow-2xl relative ${selectedReport || activeTab === "map" ? "hidden md:flex" : "flex"}`}>
         <div className="p-6 border-b border-border">
           <button className="float-right text-sm text-zinc-300" onClick={logout}>{t("Sign out", "लॉग आउट")}</button>
           <Link href="/" className="font-display font-bold text-xl text-white mb-6 block">
@@ -125,22 +128,23 @@ export default function OfficialDashboard() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={18} />
             <input
               type="text"
-              placeholder="Search reports or farmers..."
+              value={query} onChange={e => setQuery(e.target.value)}
+              placeholder={t("Search reports or farmers...", "दावा या किसान खोजें")}
               className="w-full bg-input border border-border rounded-lg pl-10 pr-4 py-2.5 text-sm text-white focus:ring-2 focus:ring-primary outline-none"
             />
           </div>
           <div className="flex gap-2 mt-4 p-1 bg-zinc-900 rounded-lg">
             <button
-              onClick={() => { console.log("[DIAG] Inbox tab clicked — activeTab before:", activeTab); setActiveTab("list"); }}
+              onClick={() => { setSelectedReportId(null); setActiveTab("list"); }}
               className={`flex-1 flex items-center justify-center gap-2 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "list" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
-              <List size={16} /> Inbox
+              <List size={16} /> {t("Inbox", "दावे")}
             </button>
             <button
-              onClick={() => { console.log("[DIAG] GIS Map tab clicked — activeTab before:", activeTab); setActiveTab("map"); }}
+              onClick={() => { setSelectedReportId(null); setActiveTab("map"); }}
               className={`flex-1 flex items-center justify-center gap-2 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "map" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
-              <MapIcon size={16} /> GIS Map
+              <MapIcon size={16} /> {t("GIS Map", "नक्शा")}
             </button>
           </div>
           {userRole === "admin" && (
@@ -148,7 +152,7 @@ export default function OfficialDashboard() {
               onClick={() => setShowBatchExport(true)}
               className="w-full mt-3 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-lg bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 transition-colors"
             >
-              <FileDown size={16} /> Compile PMFBY Batch
+              <FileDown size={16} /> {t("Compile PMFBY Batch", "पीएमएफबीवाई सूची बनाएँ")}
             </button>
           )}
         </div>
@@ -159,12 +163,14 @@ export default function OfficialDashboard() {
           ) : isError ? (
             <div className="p-4 text-center">
               <AlertTriangle className="text-red-500 mx-auto mb-2" size={24} />
-              <p className="text-red-400 text-sm">{error?.message || "Failed to load reports."}</p>
+              <p className="text-red-400 text-sm">{t(error?.message || "Failed to load reports.", "रिपोर्ट लोड नहीं हुई।")}</p>
             </div>
-          ) : reports?.map((report) => (
+          ) : visible?.map((report) => (
             <div
               key={report.id}
-              onClick={() => setSelectedReportId(report.id)}
+              role="button" tabIndex={0}
+              onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } }}
+              onClick={() => { setActiveTab("list"); setSelectedReportId(report.id); setRemarks(""); mutation.reset(); }}
               className={`p-4 rounded-xl cursor-pointer transition-all border ${selectedReportId === report.id ? "bg-primary/10 border-primary/50" : "bg-zinc-900/50 border-transparent hover:bg-zinc-900"}`}
             >
               <div className="flex justify-between items-start mb-2">
@@ -183,18 +189,21 @@ export default function OfficialDashboard() {
                 <div className="flex items-center gap-2">
                   <Activity size={14} className={report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"} />
                   <span className={`text-sm font-bold ${report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"}`}>
-                    {report.confidence_score}% Confidence
+                    {report.confidence_score}% {t("Evidence", "प्रमाण")}
                   </span>
                 </div>
               </div>
             </div>
           ))}
-          {reports?.length === 0 && <p className="text-center text-zinc-500 py-8">No reports found.</p>}
+          {visible?.length === 0 && <p className="text-center text-zinc-500 py-8">{t("No reports found.", "कोई रिपोर्ट नहीं मिली।")}</p>}
         </div>
       </aside>
 
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 relative flex bg-zinc-950">
+      <main className={`flex-1 min-w-0 relative flex-col bg-zinc-950 ${selectedReport || activeTab === "map" ? "flex" : "hidden md:flex"}`}>
+        <button className="md:hidden z-20 self-start p-3 bg-emerald-950 text-emerald-100" onClick={() => { setActiveTab("list"); setSelectedReportId(null); }}>
+          {t("Back to inbox", "दावों पर लौटें")}
+        </button>
 
         {activeTab === "map" && (
           <ClusteredMapComponent clusters={geoClusters || []} />
@@ -202,18 +211,18 @@ export default function OfficialDashboard() {
 
         {/* EVIDENCE INTELLIGENCE DRAWER */}
         {selectedReport && (
-          <div className="w-full max-w-4xl mx-auto p-8 z-10 flex flex-col gap-6 overflow-y-auto backdrop-blur-sm bg-background/80 m-4 rounded-2xl border border-border shadow-2xl">
-            <header className="flex items-start justify-between">
+          <div className="w-full max-w-4xl mx-auto p-4 lg:p-8 z-10 flex flex-col gap-6 overflow-y-auto backdrop-blur-sm bg-background/80 my-2 rounded-2xl border border-border shadow-2xl">
+            <header className="flex flex-wrap gap-4 items-start justify-between">
               <div>
-                <h2 className="text-3xl font-display font-bold text-white mb-2">Claim ID: <span className="text-zinc-500 font-mono text-xl">{selectedReport.id.split('-')[0]}</span></h2>
+                <h2 className="text-3xl font-display font-bold text-white mb-2">{t("Claim ID:", "दावा संख्या")} <span className="text-zinc-500 font-mono text-xl">{selectedReport.id.split('-')[0]}</span></h2>
                 <p className="text-zinc-400 flex items-center gap-2 text-sm">
                   <MapPin size={14} /> {selectedReport.village}, {selectedReport.district}
                   <span className="text-zinc-600 font-mono">({selectedReport.location.lat.toFixed(4)}, {selectedReport.location.lng.toFixed(4)})</span>
                 </p>
-                <p className="text-zinc-400 text-sm mt-1">Incident: {selectedReport.incident_type}</p>
+                <p className="text-zinc-400 text-sm mt-1">{t("Incident:", "घटना")} {selectedReport.incident_type}</p>
               </div>
-              <div className="flex flex-col items-end gap-2">
-                <div className="flex gap-2">
+              <div className="flex flex-col max-w-full gap-2">
+                <div className="flex flex-wrap gap-2">
                   {CERTIFICATE_ELIGIBLE_STATUSES.has(selectedReport.status) && (
                     <button
                       onClick={() => certificateMutation.mutate(selectedReport.id)}
@@ -248,7 +257,7 @@ export default function OfficialDashboard() {
                 </p>}
                 {certificateMutation.isError && (
                   <p className="text-xs text-red-400">
-                    {apiError(certificateMutation.error, "Could not generate certificate.")}
+                    {apiError(certificateMutation.error, t("Could not generate certificate.", "प्रमाणपत्र नहीं बना।"))}
                   </p>
                 )}
                 <input
@@ -261,36 +270,36 @@ export default function OfficialDashboard() {
               </div>
             </header>
 
-            <div className="grid grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Evidence Photo */}
-              <div className="col-span-2 bg-card rounded-2xl p-2 aspect-[4/3] relative overflow-hidden flex items-center justify-center border border-border">
+              <div className="lg:col-span-2 bg-card rounded-2xl p-2 aspect-[4/3] relative overflow-hidden flex items-center justify-center border border-border">
                 {selectedReport.evidence_image_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={selectedReport.evidence_image_url} alt="Crop Evidence" className="w-full h-full object-cover rounded-xl" />
                 ) : (
-                  <p className="text-zinc-500 text-sm">Image unavailable (Pending MinIO sync)</p>
+                  <p className="text-zinc-500 text-sm">{t("Image unavailable (Pending MinIO sync)", "फ़ोटो अभी उपलब्ध नहीं है")}</p>
                 )}
               </div>
 
               {/* AI Score Breakdown */}
               <div className="col-span-1 flex flex-col gap-4">
                 <div className="bg-card p-6 rounded-2xl border-t-4 border-t-primary shadow-xl">
-                  <h3 className="text-zinc-400 text-sm font-medium mb-1">Composite Evidence score</h3>
+                  <h3 className="text-zinc-400 text-sm font-medium mb-1">{t("Composite Evidence score", "प्रमाण का संयुक्त स्कोर")}</h3>
                   <div className="text-5xl font-display font-bold text-white mb-4">
                     {selectedReport.confidence_score}<span className="text-xl text-zinc-500">%</span>
                   </div>
 
                   {selectedReport.ai_assessment ? (
                     <div className="space-y-4">
-                      <p className="text-xs text-zinc-300">Damage assessment requires official review.</p>
+                      <p className="text-xs text-zinc-300">{t("Damage assessment requires official review.", "नुकसान का आकलन अधिकारी करेंगे।")}</p>
                       <div className="flex justify-between text-xs">
-                        <span className="flex gap-1"><CloudRain size={12}/> Weather match</span>
+                        <span className="flex gap-1"><CloudRain size={12}/> {t("Weather match", "मौसम का मिलान")}</span>
                         <span>{selectedReport.ai_assessment.weather_correlation == null
-                          ? "Unavailable" : selectedReport.ai_assessment.weather_correlation + "%"}</span>
+                          ? t("Unavailable", "उपलब्ध नहीं") : selectedReport.ai_assessment.weather_correlation + "%"}</span>
                       </div>
                       <div>
                         <div className="flex justify-between text-xs mb-1">
-                          <span className="text-zinc-400 flex items-center gap-1"><Fingerprint size={12}/> Quality (Blur)</span>
+                          <span className="text-zinc-400 flex items-center gap-1"><Fingerprint size={12}/> {t("Quality (Blur)", "फ़ोटो की स्पष्टता")}</span>
                           <span className="text-emerald-400">{selectedReport.ai_assessment.quality_score}%</span>
                         </div>
                         <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
@@ -299,17 +308,17 @@ export default function OfficialDashboard() {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-zinc-500 animate-pulse flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> AI Processing pending...</p>
+                    <p className="text-xs text-zinc-500 animate-pulse flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> {t("Evidence checks pending...", "प्रमाण की जाँच बाकी है...")}</p>
                   )}
                 </div>
 
                 <div className="bg-card p-6 rounded-2xl flex-1 shadow-xl overflow-y-auto">
-                  <h3 className="text-zinc-400 text-sm font-medium mb-4">Integrity Flags</h3>
+                  <h3 className="text-zinc-400 text-sm font-medium mb-4">{t("Integrity Flags", "जाँच के संकेत")}</h3>
 
                   {selectedReport.ai_assessment?.anomaly_flags.length === 0 ? (
                     <div className="flex items-start gap-3 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
                       <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
-                      <p className="text-xs leading-relaxed">No anomalies detected. Image and metadata are clean.</p>
+                      <p className="text-xs leading-relaxed">{t("No warnings from completed checks.", "कोई चेतावनी नहीं मिली।")}</p>
                     </div>
                   ) : (
                     selectedReport.ai_assessment?.anomaly_flags.map((flag, i) => (
@@ -320,7 +329,12 @@ export default function OfficialDashboard() {
                         <AlertTriangle size={18} className="shrink-0 mt-0.5" />
                         <div>
                           <p className="text-xs font-bold uppercase tracking-wider mb-1">{flag.flag_type}</p>
-                          <p className="text-xs leading-relaxed opacity-90">{flag.reason}</p>
+                          <p className="text-xs leading-relaxed opacity-90">{t(flag.reason, ({
+                            unverified_location: "फ़ोटो का स्थान सत्यापित नहीं हो सका।",
+                            location_mismatch: "फ़ोटो और खेत की दूरी " + flag.score + " किमी है।",
+                            image_duplicate: "यह फ़ोटो पिछली फ़ोटो से मिलती है।",
+                            blur_warning: "फ़ोटो धुंधली है।"
+                          } as Record<string, string>)[flag.flag_type] ?? flag.reason)}</p>
                         </div>
                       </div>
                     ))
@@ -334,7 +348,7 @@ export default function OfficialDashboard() {
         {!selectedReport && activeTab === "list" && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center text-zinc-500 bg-background/50 backdrop-blur-sm">
             <List size={48} className="mb-4 opacity-20" />
-            <p>Select a report from the inbox to begin verification</p>
+            <p>{t("Select a report from the inbox to begin verification", "जाँच के लिए एक रिपोर्ट चुनें")}</p>
           </div>
         )}
       </main>
@@ -346,6 +360,7 @@ export default function OfficialDashboard() {
 
 // ── Phase 7.3 — Admin modal to compile a PMFBY handoff batch ──────────────────
 function BatchExportModal({ onClose }: { onClose: () => void }) {
+  const t = useText();
   const [state, setState] = useState("");
   const [district, setDistrict] = useState("");
   const [start, setStart] = useState("");
@@ -376,37 +391,37 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
         </button>
 
         <h2 className="text-lg font-display font-bold text-white mb-1 flex items-center gap-2">
-          <FileDown size={18} className="text-primary" /> Compile PMFBY Batch
+          <FileDown size={18} className="text-primary" /> {t("Compile PMFBY Batch", "पीएमएफबीवाई सूची बनाएँ")}
         </h2>
         <p className="text-xs text-zinc-500 mb-5">
-          Data export only — no payment or disbursement action is performed.
+          {t("Data export only — no payment or disbursement action is performed.", "केवल डेटा निर्यात होगा। कोई भुगतान नहीं होगा।")}
         </p>
 
         {!mutation.isSuccess ? (
           <div className="flex flex-col gap-3">
             <div>
-              <label className="text-xs text-zinc-400 mb-1 block">State *</label>
+              <label className="text-xs text-zinc-400 mb-1 block">{t("State *", "राज्य *")}</label>
               <input
                 type="text"
                 value={state}
                 onChange={(e) => setState(e.target.value)}
-                placeholder="e.g. Uttar Pradesh"
+                placeholder={t("e.g. Uttar Pradesh", "जैसे उत्तर प्रदेश")}
                 className="w-full bg-input border border-border rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary"
               />
             </div>
             <div>
-              <label className="text-xs text-zinc-400 mb-1 block">District *</label>
+              <label className="text-xs text-zinc-400 mb-1 block">{t("District *", "ज़िला *")}</label>
               <input
                 type="text"
                 value={district}
                 onChange={(e) => setDistrict(e.target.value)}
-                placeholder="e.g. Kanpur Nagar"
+                placeholder={t("e.g. Kanpur Nagar", "जैसे कानपुर नगर")}
                 className="w-full bg-input border border-border rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs text-zinc-400 mb-1 block">From *</label>
+                <label className="text-xs text-zinc-400 mb-1 block">{t("From *", "आरंभ दिनांक *")}</label>
                 <input
                   type="date"
                   value={start}
@@ -415,7 +430,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
                 />
               </div>
               <div>
-                <label className="text-xs text-zinc-400 mb-1 block">To *</label>
+                <label className="text-xs text-zinc-400 mb-1 block">{t("To *", "अंतिम दिनांक *")}</label>
                 <input
                   type="date"
                   value={end}
@@ -427,7 +442,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
 
             {mutation.isError && (
               <p className="text-xs text-red-400">
-                {apiError(mutation.error, "Failed to compile batch.")}
+                {apiError(mutation.error, t("Failed to compile batch.", "सूची नहीं बनी।"))}
               </p>
             )}
 
@@ -444,19 +459,19 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
           <div className="flex flex-col gap-3">
             <div className="flex items-start gap-3 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
               <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
-              <p className="text-xs leading-relaxed">Batch compiled successfully. No payment action was performed.</p>
+              <p className="text-xs leading-relaxed">{t("Batch compiled successfully. No payment action was performed.", "सूची बन गई। कोई भुगतान नहीं हुआ।")}</p>
             </div>
 
             <div className="bg-zinc-950 border border-border rounded-lg p-3 text-xs space-y-1">
-              <p className="text-zinc-400">Batch ID: <span className="text-white font-mono">{result?.batch_id}</span></p>
-              <p className="text-zinc-400">Location: <span className="text-white">{result?.district}, {result?.state}</span></p>
-              <p className="text-zinc-400">Date range: <span className="text-white">{result?.date_range.start} → {result?.date_range.end}</span></p>
-              <p className="text-zinc-400">Claims included: <span className="text-white">{result?.claim_count}</span></p>
+              <p className="text-zinc-400">{t("Batch ID:", "सूची संख्या")} <span className="text-white font-mono">{result?.batch_id}</span></p>
+              <p className="text-zinc-400">{t("Location:", "स्थान")} <span className="text-white">{result?.district}, {result?.state}</span></p>
+              <p className="text-zinc-400">{t("Date range:", "अवधि")} <span className="text-white">{result?.date_range.start} → {result?.date_range.end}</span></p>
+              <p className="text-zinc-400">{t("Claims included:", "कुल दावे")} <span className="text-white">{result?.claim_count}</span></p>
               {result && result.claim_count > 0 && (
                 <button className="text-primary" onClick={() => downloadBlob(
                   new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
                   "verified-claims-" + result.batch_id + ".json")}>
-                  Download verified claims (JSON)
+                  {t("Download verified claims (JSON)", "सत्यापित दावे डाउनलोड करें (JSON)")}
                 </button>
               )}
               {result?.dataset_url && (
@@ -466,7 +481,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 mt-1 text-primary hover:underline"
                 >
-                  <Download size={12} /> Download dataset
+                  <Download size={12} /> {t("Download dataset", "डेटा डाउनलोड करें")}
                 </a>
               )}
             </div>
@@ -492,7 +507,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
               onClick={onClose}
               className="py-2.5 rounded-xl font-semibold bg-zinc-800 text-white hover:bg-zinc-700 transition-colors"
             >
-              Done
+              {t("Done", "हो गया")}
             </button>
           </div>
         )}
@@ -554,6 +569,7 @@ const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
 };
 
 function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
+  const t = useText();
   const mapContainer = useRef<HTMLDivElement>(null);
   const map          = useRef<maplibregl.Map | null>(null);
   const markersRef   = useRef<maplibregl.Marker[]>([]);
@@ -673,7 +689,7 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
       {/* Legend */}
       <div className="absolute top-4 right-4 z-10 bg-zinc-900/90 backdrop-blur-md border border-zinc-700 rounded-2xl p-4 shadow-2xl text-xs min-w-[190px]">
         <p className="text-zinc-300 font-semibold mb-3 flex items-center gap-2">
-          <Layers size={14} /> Incident Type
+          <Layers size={14} /> {t("Incident Type", "घटना का प्रकार")}
         </p>
         {Object.entries(INCIDENT_COLORS).filter(([k]) => k !== "Unknown" && k !== "Inundation").map(([type, color]) => (
           <div key={type} className="flex items-center gap-2 mb-1.5">
@@ -682,7 +698,7 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
           </div>
         ))}
         <hr className="border-zinc-700 my-3" />
-        <p className="text-zinc-300 font-semibold mb-2">Cluster Size</p>
+        <p className="text-zinc-300 font-semibold mb-2">{t("Cluster Size", "समूह का आकार")}</p>
         {([[1, 14], [5, 22], [20, 32]] as [number, number][]).map(([n, r]) => (
           <div key={n} className="flex items-center gap-2 mb-1.5">
             <span
@@ -699,8 +715,8 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="bg-zinc-900/80 border border-zinc-700 rounded-2xl px-6 py-4 text-center">
             <MapPin size={32} className="text-zinc-600 mx-auto mb-2" />
-            <p className="text-zinc-400 text-sm">No cluster data yet.</p>
-            <p className="text-zinc-600 text-xs mt-1">Submit reports to see the map populate.</p>
+            <p className="text-zinc-400 text-sm">{t("No cluster data yet.", "समूह की जानकारी उपलब्ध नहीं है।")}</p>
+            <p className="text-zinc-600 text-xs mt-1">{t("Submit reports to see the map populate.", "नक्शे पर जानकारी के लिए रिपोर्ट भेजें।")}</p>
           </div>
         </div>
       )}

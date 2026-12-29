@@ -44,6 +44,7 @@ function ClaimForm() {
   const [droneImageFile, setDroneImageFile] = useState<File | null>(null);
   const [dronePreviewUrl, setDronePreviewUrl] = useState<string | null>(null);
 
+  const galleryRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const droneFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -110,10 +111,10 @@ function ClaimForm() {
           alert(t("Could not get location. Please enable GPS permissions.", "स्थान नहीं मिला। जीपीएस की अनुमति दें।"));
           setIsLocating(false);
         },
-        { enableHighAccuracy: true }
+        { enableHighAccuracy: true, timeout: 15000 }
       );
     } else {
-      alert("Geolocation is not supported by your browser.");
+      alert(t("This browser cannot get your location.", "यह ब्राउज़र स्थान नहीं बता सकता।"));
       setIsLocating(false);
     }
   };
@@ -142,7 +143,7 @@ function ClaimForm() {
 
   const handleSubmit = async () => {
     if (!location || !imageFile || !geocodeData) {
-      alert("Location data is missing. Please ensure GPS is enabled.");
+      alert(t("Add your photo and GPS location.", "फ़ोटो और जीपीएस स्थान जोड़ें।"));
       return;
     }
 
@@ -174,7 +175,7 @@ function ClaimForm() {
     });
 
     if (outcome.status === "error") {
-      alert(outcome.message);
+      alert(t(outcome.message, "दावा भेजा नहीं गया। फ़ोटो, स्थान और खाते की जानकारी जाँचें।"));
       return;
     }
 
@@ -189,7 +190,7 @@ function ClaimForm() {
     return (
       <main className="min-h-screen bg-background flex items-center justify-center">
         <p className="text-zinc-400 text-sm">
-          Checking session...
+          {t("Checking session...", "खाते की जाँच हो रही है...")}
         </p>
       </main>
     );
@@ -203,7 +204,7 @@ function ClaimForm() {
           {!isOnline && <WifiOff size={16} className="text-warning" />}
           {pendingSync > 0 && (
             <span className="flex items-center gap-1 text-xs text-amber-500 bg-amber-500/10 px-2 py-1 rounded-full">
-              <RefreshCcw size={12} /> {pendingSync} queued
+              <RefreshCcw size={12} /> {pendingSync} {t("queued", "बाकी")}
             </span>
           )}
           <Link href="/farmer/claims" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">{t("My Claims", "मेरे दावे")}</Link>
@@ -225,7 +226,7 @@ function ClaimForm() {
         {draftId && (
           <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-sm">
             <AlertCircle size={16} />
-            Confirming a weather-detected draft claim — add your photo and GPS to submit it.
+            {t("Confirming a weather-detected draft claim — add your photo and GPS to submit it.", "मौसम के आधार पर बने दावे की पुष्टि के लिए फ़ोटो और जीपीएस जोड़ें।")}
           </div>
         )}
 
@@ -236,9 +237,9 @@ function ClaimForm() {
                 value={incidentTime} onChange={e => setIncidentTime(e.target.value)} />
             </label>
             <div className="space-y-2">
-              <label className="text-sm font-medium text-zinc-300">{t("Select Crop", "फ़सल चुनें")}</label>
+              <label htmlFor="cropType" className="text-sm font-medium text-zinc-300">{t("Select Crop", "फ़सल चुनें")}</label>
               <select
-                value={cropType}
+                id="cropType" value={cropType}
                 onChange={(e) => setCropType(e.target.value)}
                 className="w-full bg-input border border-border rounded-xl p-4 text-white appearance-none outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
               >
@@ -249,9 +250,9 @@ function ClaimForm() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium text-zinc-300">{t("Incident Type", "नुकसान का कारण")}</label>
+              <label htmlFor="incidentType" className="text-sm font-medium text-zinc-300">{t("Incident Type", "नुकसान का कारण")}</label>
               <select
-                value={incidentType}
+                id="incidentType" value={incidentType}
                 onChange={(e) => setIncidentType(e.target.value)}
                 className="w-full bg-input border border-border rounded-xl p-4 text-white appearance-none outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
               >
@@ -287,10 +288,11 @@ function ClaimForm() {
               onChange={handleImageCapture}
             />
 
+            <input type="file" className="hidden" ref={galleryRef} accept="image/jpeg,image/png,image/webp" onChange={handleImageCapture} />
             {!previewUrl ? (
               <button type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="glass p-6 rounded-xl flex flex-col items-center justify-center text-center gap-4 h-64 border-dashed border-2 border-zinc-700 hover:border-primary/50 transition-colors cursor-pointer"
+                className="glass w-full p-6 rounded-xl flex flex-col items-center justify-center text-center gap-4 h-64 border-dashed border-2 border-zinc-700 hover:border-primary/50 transition-colors cursor-pointer"
               >
                 <div className="w-16 h-16 rounded-full bg-primary/20 flex items-center justify-center text-primary">
                   <Camera size={32} />
@@ -301,14 +303,17 @@ function ClaimForm() {
                 </div>
               </button>
             ) : (
-              <div className="relative h-64 rounded-xl overflow-hidden border border-border group cursor-pointer" onClick={() => fileInputRef.current?.click()}>
+              <button type="button" className="relative w-full h-64 rounded-xl overflow-hidden border border-border group cursor-pointer" onClick={() => fileInputRef.current?.click()}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={previewUrl} alt="Evidence" className="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <p className="text-white font-medium flex items-center gap-2"><Camera size={18}/> {t("Retake Photo", "दोबारा फ़ोटो लें")}</p>
                 </div>
-              </div>
+              </button>
             )}
+            <button type="button" onClick={() => galleryRef.current?.click()} className="w-full text-sm text-emerald-300 underline underline-offset-4">
+              {t("Choose a saved photo if the camera is unavailable", "कैमरा उपलब्ध नहीं है तो गैलरी से फ़ोटो चुनें")}
+            </button>
 
             {/* Phase E — optional drone/multispectral capture. Entirely
                 skippable; ground photo above remains the only required one. */}
@@ -327,21 +332,21 @@ function ClaimForm() {
                 className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-zinc-700 hover:border-primary/50 transition-colors text-sm text-zinc-400 hover:text-zinc-200"
               >
                 <Satellite size={16} />
-                Add drone / multispectral photo (optional)
+                {t("Add drone / multispectral photo (optional)", "ड्रोन फ़ोटो जोड़ें (वैकल्पिक)")}
               </button>
             ) : (
               <div className="relative h-40 rounded-xl overflow-hidden border border-border group">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={dronePreviewUrl} alt="Drone evidence" className="w-full h-full object-cover" />
                 <div className="absolute top-2 left-2 flex items-center gap-1 text-xs bg-black/60 text-white px-2 py-1 rounded-full">
-                  <Satellite size={12} /> Drone photo attached
+                  <Satellite size={12} /> {t("Drone photo attached", "ड्रोन फ़ोटो जुड़ गई")}
                 </div>
                 <button
                   type="button"
                   onClick={clearDroneImage}
                   className="absolute top-2 right-2 text-xs bg-black/60 hover:bg-black/80 text-white px-2 py-1 rounded-full transition-colors"
                 >
-                  Remove
+                  {t("Remove", "हटाएँ")}
                 </button>
               </div>
             )}

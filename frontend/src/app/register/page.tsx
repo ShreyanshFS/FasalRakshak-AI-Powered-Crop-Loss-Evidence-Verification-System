@@ -45,7 +45,11 @@ function AccountForm() {
     } catch (err) {
       const status = isAxiosError(err) ? err.response?.status : undefined;
       if (status === 409) {
-        setError("An account with this phone number already exists. Please log in instead.");
+        setError(t("This phone number already exists. Please log in.", "यह फ़ोन नंबर पहले से पंजीकृत है। लॉग इन करें।"));
+      } else if (status === 422) {
+        setError(t("Check your phone number and password length.", "फ़ोन नंबर और पासवर्ड की लंबाई जाँचें।"));
+      } else if (status === 429) {
+        setError(t("Too many attempts. Try again later.", "बहुत ज़्यादा प्रयास हुए। बाद में फिर कोशिश करें।"));
       } else {
         setError(t("Could not reach the server. Please try again.", "सर्वर से संपर्क नहीं हुआ। दोबारा कोशिश करें।"));
       }
@@ -63,7 +67,7 @@ function AccountForm() {
         {error && (
           <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">
             {error}
-            {error.includes("already exists") && (
+            {(error.includes("already exists") || error.includes("पंजीकृत")) && (
               <>
                 {" "}
                 <Link
@@ -79,42 +83,42 @@ function AccountForm() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">{t("Full Name", "पूरा नाम")}</label>
+            <label htmlFor="account-text" className="text-sm font-medium text-zinc-300">{t("Full Name", "पूरा नाम")}</label>
             <input
-              type="text"
+              type="text" id="account-text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              placeholder="Enter your name"
+              placeholder={t("Enter your name", "अपना नाम डालें")}
               autoComplete="name"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">{t("Phone Number", "फ़ोन नंबर")}</label>
+            <label htmlFor="account-tel" className="text-sm font-medium text-zinc-300">{t("Phone Number", "फ़ोन नंबर")}</label>
             <input
-              type="tel"
+              type="tel" id="account-tel"
               required
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              placeholder="Enter phone number"
+              placeholder={t("Enter phone number", "फ़ोन नंबर डालें")}
               autoComplete="tel"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">{t("Password", "पासवर्ड")}</label>
+            <label htmlFor="account-password" className="text-sm font-medium text-zinc-300">{t("Password", "पासवर्ड")}</label>
             <input
-              type="password"
+              type="password" id="account-password"
               maxLength={72}
               required
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              placeholder="At least 8 characters"
+              placeholder={t("At least 8 characters", "कम से कम 8 अक्षर")}
               autoComplete="new-password"
             />
           </div>
@@ -131,7 +135,7 @@ function AccountForm() {
         </form>
 
         <p className="text-sm text-zinc-400 mt-6 text-center">
-          Already have an account?{" "}
+          {t("Already have an account?", "पहले से खाता है?")}{" "}
           <Link
             href={redirectTarget ? `/login?redirect=${encodeURIComponent(redirectTarget)}` : "/login"}
             className="text-emerald-400 hover:text-emerald-300 font-medium"
