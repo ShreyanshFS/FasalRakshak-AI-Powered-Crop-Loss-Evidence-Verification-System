@@ -20,8 +20,7 @@ Design notes:
     same retry-by-requery pattern already used by
     weather_monitor_service / draft_claim_service.
   - `settings.notification_dispatch_enabled = False` short-circuits the
-    actual SNS call and just logs what would have been sent — for local
-    dev or a live demo where burning real SMS credits isn't wanted.
+    actual SNS call and leaves the pending queue untouched.
 """
 from __future__ import annotations
 

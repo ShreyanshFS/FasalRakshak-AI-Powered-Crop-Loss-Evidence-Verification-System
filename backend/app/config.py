@@ -1,3 +1,4 @@
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,11 +7,20 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        extra="ignore",  # Compose shares this env file.
+        hide_input_in_errors=True,
     )
 
     # App
     app_env: str = "development"
-    app_secret_key: str
+    app_secret_key: str = Field(min_length=1, repr=False)
+
+    @model_validator(mode="after")
+    def check_signing_key(self):
+        if self.app_env.lower() not in {"development", "test"} and len(self.app_secret_key.strip()) < 32:
+            raise ValueError("Use a private APP_SECRET_KEY of at least 32 characters")
+        return self
+
     app_algorithm: str = "HS256"
 
     # CHANGED: 1440 (24h) -> 30 minutes. Access tokens should be short-lived.
@@ -94,9 +104,7 @@ class Settings(BaseSettings):
     # support alphanumeric sender IDs (India does). Falls back to a
     # carrier-assigned number if unset or unsupported.
     sns_sms_sender_id: str | None = "FASALRK"
-    # Safety switch for local/demo runs — set False to log intended sends
-    # instead of actually calling SNS (avoids burning real SMS credits
-    # during development or a live demo).
+    # Leave messages pending unless live dispatch is explicitly enabled.
     notification_dispatch_enabled: bool = False
     notification_dispatch_poll_interval_seconds: int = 300  # 5 min
     # Default country calling code prepended to phone numbers stored

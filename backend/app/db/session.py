@@ -8,7 +8,8 @@ from app.config import settings
 # Async engine — PostGIS is handled at the PostgreSQL level; asyncpg dialect works transparently
 engine = create_async_engine(
     settings.database_url,
-    echo=settings.app_env == "development",
+    echo=False,
+    hide_parameters=True,
     pool_pre_ping=True,
     pool_size=10,
     max_overflow=20,
