@@ -1,0 +1,106 @@
+"use client";
+
+import { isAxiosError } from "axios";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { apiService } from "@/lib/api";
+
+export default function LoginPage() {
+  return <Suspense fallback={<p>Loading...</p>}><AccountForm /></Suspense>;
+}
+
+function AccountForm() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("redirect");
+  const redirectTarget = requested === "/farmer/claims" ? requested : null;
+
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setIsSubmitting(true);
+
+    try {
+      const result = await apiService.login(phone, password);
+      const destination =
+        result.role === "farmer" ? redirectTarget || "/farmer" : "/dashboard";
+      router.replace(destination);
+    } catch (err) {
+      const status = isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 401) {
+        setError("Incorrect phone number or password.");
+      } else {
+        setError("Could not reach the server. Please try again.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-background flex items-center justify-center p-6">
+      <div className="w-full max-w-md glass p-8 rounded-xl border border-border">
+        <h1 className="font-display font-semibold text-2xl text-white mb-1">FasalRakshak</h1>
+        <p className="text-sm text-zinc-400 mb-6">Log in to continue</p>
+
+        {error && (
+          <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-zinc-300">Phone Number</label>
+            <input
+              type="tel"
+              required
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              placeholder="Enter phone number"
+              autoComplete="tel"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-zinc-300">Password</label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              placeholder="Enter password"
+              autoComplete="current-password"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full bg-primary hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold py-4 rounded-xl transition-colors mt-2"
+          >
+            {isSubmitting ? "Logging in..." : "Log In"}
+          </button>
+        </form>
+
+        <p className="text-sm text-zinc-400 mt-6 text-center">
+          Don&apos;t have an account?{" "}
+          <Link
+            href={redirectTarget ? `/register?redirect=${encodeURIComponent(redirectTarget)}` : "/register"}
+            className="text-emerald-400 hover:text-emerald-300 font-medium"
+          >
+            Register
+          </Link>
+        </p>
+      </div>
+    </main>
+  );
+}
