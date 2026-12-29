@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from geoalchemy2.elements import WKTElement
@@ -72,9 +72,9 @@ async def _fetch_forecast(client: httpx.AsyncClient, lat: float, lon: float) -> 
     return resp.json()
 
 
-async def _existing_unprocessed_nearby(db: AsyncSession, lat: float, lon: float) -> bool:
+async def _recent_event_nearby(db: AsyncSession, lat: float, lon: float, event_type: str) -> bool:
     """
-    Dedup guard — skip creating a new WeatherEvent if an unprocessed one
+    Dedup guard — skip creating a new WeatherEvent if one of this kind in the last day
     already exists near this region (avoids spawning a fresh event every poll
     cycle for the same ongoing storm).
 
@@ -103,7 +103,8 @@ async def _existing_unprocessed_nearby(db: AsyncSession, lat: float, lon: float)
     #     and add `weather_grid_size_km: float` to app/config.py.
 
     stmt = select(WeatherEvent.id).where(
-        WeatherEvent.processed.is_(False),
+        WeatherEvent.loss_report_id.is_(None), WeatherEvent.event_type == event_type,
+        WeatherEvent.timestamp >= datetime.now(UTC) - timedelta(hours=24),
         func.ST_DWithin(WeatherEvent.location, point, dedup_radius),
     )
     result = await db.execute(stmt)
@@ -135,25 +136,25 @@ async def poll_weather_for_all_regions(db: AsyncSession) -> int:
 
             current = data.get("current", {})
             daily = data.get("daily", {})
-            rainfall = float(current.get("rain") or (daily.get("rain_sum") or [0.0])[0] or 0.0)
-            temp = float(
-                current.get("temperature_2m")
-                or (daily.get("temperature_2m_max") or [25.0])[0]
-                or 25.0
-            )
-            wind = float(
-                current.get("wind_speed_10m")
-                or (daily.get("wind_speed_10m_max") or [0.0])[0]
-                or 0.0
-            )
+            def reading(key, daily_key):
+                value = current.get(key)
+                if value is None:
+                    value = (daily.get(daily_key) or [None])[0]
+                return float(value) if value is not None else None
 
+            rainfall = reading("rain", "rain_sum")
+            temp = reading("temperature_2m", "temperature_2m_max")
+            wind = reading("wind_speed_10m", "wind_speed_10m_max")
+            if None in (rainfall, temp, wind):
+                logger.warning("Incomplete weather readings for %s", region)
+                continue
             signal = _classify_severity(rainfall, wind, temp)
             if signal is None:
                 continue
 
-            if await _existing_unprocessed_nearby(db, region.lat, region.lon):
+            if await _recent_event_nearby(db, region.lat, region.lon, signal.event_type):
                 logger.info(
-                    "Severe weather at (%.4f, %.4f) already has an open unprocessed "
+                    "Severe weather at (%.4f, %.4f) already has a recent "
                     "event — skipping duplicate.", region.lat, region.lon,
                 )
                 continue

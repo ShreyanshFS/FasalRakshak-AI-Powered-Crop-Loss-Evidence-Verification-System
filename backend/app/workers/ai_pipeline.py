@@ -149,6 +149,7 @@ async def run_ai_pipeline(
             anomaly_score=weather.anomaly_score,
             source=weather.source,
             timestamp=weather.timestamp,
+            processed=True,
         )
         db.add(weather_event)
 

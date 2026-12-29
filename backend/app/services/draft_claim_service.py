@@ -46,16 +46,6 @@ EVENT_TYPE_TO_INCIDENT_TYPE: dict[str, str] = {
 DRAFT_STATUS = "pending_farmer_confirmation"
 
 
-def _map_incident_type(event_type: str | None) -> str:
-    if event_type and event_type in EVENT_TYPE_TO_INCIDENT_TYPE:
-        return EVENT_TYPE_TO_INCIDENT_TYPE[event_type]
-    logger.warning(
-        "Unmapped WeatherEvent.event_type '%s' — defaulting draft incident_type to 'Flood'.",
-        event_type,
-    )
-    return "Flood"
-
-
 async def _pick_active_crop(db: AsyncSession, farm_id) -> Crop | None:
     """
     'Currently active' crop for a farm = the one with the most recent
@@ -81,6 +71,17 @@ async def generate_draft_claims_for_event(db: AsyncSession, event: WeatherEvent)
 
     Returns the number of draft LossReports created.
     """
+    event = await db.scalar(select(WeatherEvent).where(WeatherEvent.id == event.id)
+                            .with_for_update().execution_options(populate_existing=True))
+    if not event or event.processed or event.loss_report_id is not None:
+        await db.commit()
+        return 0
+    incident_type = EVENT_TYPE_TO_INCIDENT_TYPE.get(event.event_type)
+    if not incident_type:
+        logger.warning("Ignoring unsupported event %s", event.id)
+        event.processed = True
+        await db.commit()
+        return 0
     farms: list[Farm] = await match_farms_to_weather_event(db, event)
 
     if not farms:
@@ -88,7 +89,6 @@ async def generate_draft_claims_for_event(db: AsyncSession, event: WeatherEvent)
         await db.commit()
         return 0
 
-    incident_type = _map_incident_type(event.event_type)
     created = 0
 
     for farm in farms:
@@ -154,7 +154,7 @@ async def process_pending_weather_events(db: AsyncSession) -> int:
     across all events processed this cycle.
     """
     result = await db.execute(
-        select(WeatherEvent).where(WeatherEvent.processed.is_(False))
+        select(WeatherEvent).where(WeatherEvent.processed.is_(False), WeatherEvent.loss_report_id.is_(None))
     )
     pending_events = list(result.scalars().all())
 

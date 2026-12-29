@@ -42,6 +42,7 @@ from app.schemas.report import (
     LossReportOut,
     ReportSubmitResponse,
 )
+from app.services.draft_claim_service import DRAFT_STATUS
 from app.services.certificate_service import generate_certificate_pdf
 from app.services.exif_service import ExifGeoStatus, check_exif_geotag
 from app.services.export_service import generate_csv_export, generate_xlsx_export
@@ -84,7 +85,8 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
 
     ai_out = None
     if report.evidence:
-        latest_weather = report.weather_events[-1] if report.weather_events else None
+        latest_weather = max((w for w in report.weather_events if w.anomaly_score is not None),
+                             key=lambda w: w.created_at, default=None)
         flags_out = [
             AnomalyFlagOut(
                 flag_type=f.flag_type,
@@ -169,20 +171,24 @@ async def get_geo_summary(
                  FROM weather_events we2
                  JOIN loss_reports lr2 ON we2.loss_report_id = lr2.id
                  JOIN farms f2 ON lr2.farm_id = f2.id
-                 WHERE f2.district = f.district AND f2.village = f.village
-                 ORDER BY we2.id DESC LIMIT 1
+                 WHERE lr2.status <> 'pending_farmer_confirmation' AND f2.district = f.district AND f2.village = f.village
+                 ORDER BY we2.timestamp DESC LIMIT 1
                 ) AS event_type,
                 -- Dominant incident_type by count
                 (SELECT lr3.incident_type
                  FROM loss_reports lr3
                  JOIN farms f3 ON lr3.farm_id = f3.id
-                 WHERE f3.district = f.district AND f3.village = f.village
+                 WHERE lr3.status <> 'pending_farmer_confirmation' AND f3.district = f.district AND f3.village = f.village
                  GROUP BY lr3.incident_type
                  ORDER BY COUNT(*) DESC LIMIT 1
                 ) AS dominant_incident_type
             FROM loss_reports lr
             JOIN farms f ON lr.farm_id = f.id
-            LEFT JOIN weather_events we ON we.loss_report_id = lr.id
+            LEFT JOIN LATERAL (
+                SELECT * FROM weather_events WHERE loss_report_id = lr.id
+                ORDER BY (anomaly_score IS NOT NULL) DESC, created_at DESC LIMIT 1
+            ) we ON TRUE
+            WHERE lr.status <> 'pending_farmer_confirmation'
             GROUP BY f.district, f.village
         )
         SELECT *
@@ -248,6 +254,7 @@ async def get_loss_reports(
     """GET /api/reports -- Official inbox, ordered newest first."""
     result = await db.execute(
         select(LossReport)
+        .where(LossReport.status != DRAFT_STATUS)
         .options(
             selectinload(LossReport.farmer),
             selectinload(LossReport.farm),
@@ -301,7 +308,8 @@ async def get_my_reports(
 
 @router.post("/submit", response_model=StandardResponse[ReportSubmitResponse], status_code=201)
 async def submit_loss_report(
-    crop_type: str = Form(..., max_length=100),
+    crop_type: str = Form(..., max_length=50),
+    draft_id: uuid.UUID | None = Form(None),
     incident_type: str = Form(...),
     village: str = Form(..., max_length=100),
     district: str = Form(..., max_length=100),
@@ -349,20 +357,32 @@ async def submit_loss_report(
             LossReport.farmer_id == current_user.id, LossReport.submission_id == submission_id
         ))
         if existing:
+            if draft_id and existing.id != draft_id:
+                raise HTTPException(409, "Submission already belongs to another claim.")
             return StandardResponse(status="success", data=ReportSubmitResponse(
                 id=existing.id, confidence_score=float(existing.confidence_score),
                 status=existing.status, priority=existing.priority,
             ))
 
     # -- Resolve or create Farm for this farmer ------------------------------
-    farm_result = await db.execute(
-        select(Farm).where(
-            Farm.farmer_id == current_user.id,
-            Farm.village == village,
-            Farm.district == district,
-        )
-    )
-    farm = farm_result.scalar_one_or_none()
+    draft = None
+    if draft_id:
+        draft = await db.scalar(select(LossReport).where(
+            LossReport.id == draft_id, LossReport.farmer_id == current_user.id
+        ).with_for_update())
+        if draft is None:
+            raise HTTPException(404, "Draft not found.")
+        if draft.status != DRAFT_STATUS:
+            raise HTTPException(409, "Draft has already been confirmed.")
+
+    farm_query = select(Farm).where(Farm.farmer_id == current_user.id)
+    if draft:
+        farm_query = farm_query.where(Farm.id == draft.farm_id)
+    else:
+        farm_query = farm_query.where(Farm.village == village, Farm.district == district)
+    farm = (await db.execute(farm_query)).scalar_one_or_none()
+    if draft and (not farm or (farm.village, farm.district, farm.state) != (village, district, state)):
+        raise HTTPException(409, "The draft must use its original farm.")
     if farm is None:
         farm = Farm(
             farmer_id=current_user.id,
@@ -396,19 +416,20 @@ async def submit_loss_report(
         )
 
     # -- Create LossReport record -----------------------------------------------
-    loss_report = LossReport(
-        submission_id=submission_id,
-        farmer_id=current_user.id,
-        farm_id=farm.id,
-        crop_id=crop.id,
-        incident_type=incident_type,
-        incident_time=parsed_time,
-        description=description,
-        location=from_shape(Point(lng, lat), srid=4326),
-        status="submitted",
-        priority="medium",
-        confidence_score=0.00,
+    loss_report = draft or LossReport(
+        farmer_id=current_user.id, farm_id=farm.id, priority="medium", confidence_score=0.00,
     )
+    if draft:
+        db.add(CaseHistory(loss_report_id=draft.id, old_status=DRAFT_STATUS,
+                           new_status="submitted", changed_by=current_user.id,
+                           remarks="Farmer confirmed the weather draft with evidence."))
+    loss_report.submission_id = submission_id
+    loss_report.crop_id = crop.id
+    loss_report.incident_type = incident_type
+    loss_report.incident_time = parsed_time
+    loss_report.description = description
+    loss_report.location = from_shape(Point(lng, lat), srid=4326)
+    loss_report.status = "submitted"
     db.add(loss_report)
     await db.flush()   # get loss_report.id before commit
 
@@ -579,6 +600,8 @@ async def update_report_status(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
 
+    if report.status == DRAFT_STATUS:
+        raise HTTPException(status_code=409, detail="Awaiting farmer confirmation.")
     if report.pending_evidence:
         raise HTTPException(status_code=409, detail="Evidence checks are still pending.")
     if new_status in {"rejected", "more_info_required"} and not (remarks or "").strip():
@@ -683,7 +706,7 @@ async def export_reports(
     Defaults to only PMFBY-ready claims (verified); pass
     ?status=a,b,c to override, or ?pmfby_ready_only=false for everything.
     """
-    query = select(LossReport).options(
+    query = select(LossReport).where(LossReport.status != DRAFT_STATUS).options(
         selectinload(LossReport.farmer),
         selectinload(LossReport.farm),
         selectinload(LossReport.crop),

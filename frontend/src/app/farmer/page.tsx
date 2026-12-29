@@ -4,6 +4,7 @@ import { useText } from "@/app/providers";
 import { Suspense, useState, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw, Satellite } from "lucide-react";
+import { apiService } from "@/lib/api";
 import { logout, ownerId } from "@/lib/session";
 import Link from "next/link";
 import { countPendingOfflineClaims } from "@/lib/offline/db";
@@ -74,7 +75,8 @@ function ClaimForm() {
     window.addEventListener("offline", handleOffline);
 
     // Phase 5 — real auth gate. Replaces the old hardcoded demo auto-login.
-    const checkAuth = () => {
+    let active = true;
+    const checkAuth = async () => {
       const token =
         typeof window !== "undefined" ? window.localStorage.getItem("access_token") : null;
 
@@ -84,9 +86,29 @@ function ClaimForm() {
         return;
       }
 
+      if (draftId) {
+        try {
+          const claims = await apiService.getMyReports();
+          if (!active) return;
+          const draft = claims.find(c => c.id === draftId && c.status === "pending_farmer_confirmation");
+          if (!draft) throw new Error("Draft unavailable");
+          const date = new Date(draft.incident_time);
+          setIncidentTime(new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+          setCropType(draft.crop_type);
+          setIncidentType(draft.incident_type);
+          setGeocodeData({ village: draft.village, district: draft.district, state: draft.state });
+        } catch {
+          if (active) {
+            alert("Draft unavailable. Check your claims online. / ड्राफ़्ट नहीं मिला। अपने दावे ऑनलाइन जाँचें।");
+            router.replace("/farmer/claims");
+          }
+          return;
+        }
+      }
       setAuthReady(true);
     };
     return () => {
+      active = false;
       clearTimeout(timer);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
@@ -103,7 +125,7 @@ function ClaimForm() {
           setLocation({ lat, lng });
 
           // Never send precise GPS to a third party or infer a village while offline.
-          setGeocodeData({ village: "", district: "", state: "" });
+          setGeocodeData(previous => previous ?? { village: "", district: "", state: "" });
           setIsLocating(false);
         },
         (err) => {
@@ -379,7 +401,7 @@ function ClaimForm() {
               <label key={field} className="grid gap-1 capitalize text-sm">{t(field, {village: "गाँव", district: "ज़िला", state: "राज्य"}[field])}
                 <input required maxLength={100} value={geocodeData[field]} autoComplete="off"
                   className="bg-input text-white p-3 rounded-xl"
-                  onChange={event => setGeocodeData({ ...geocodeData, [field]: event.target.value })} />
+                  readOnly={!!draftId} onChange={event => setGeocodeData({ ...geocodeData, [field]: event.target.value })} />
               </label>
             ))}
             <div className="flex gap-4 mt-auto">
@@ -417,6 +439,7 @@ function ClaimForm() {
 
             <button
               onClick={() => {
+                if (draftId) router.replace("/farmer");
                 setStep(1);
                 setLocation(null);
                 setGeocodeData(null);

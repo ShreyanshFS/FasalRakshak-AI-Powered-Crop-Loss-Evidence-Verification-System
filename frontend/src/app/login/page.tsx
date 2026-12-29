@@ -16,7 +16,9 @@ function AccountForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requested = searchParams.get("redirect");
-  const redirectTarget = requested === "/farmer/claims" ? requested : null;
+  const redirectTarget = requested === "/farmer/claims" ||
+    /^\/farmer\?draft_id=[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requested ?? "")
+    ? requested : null;
 
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
