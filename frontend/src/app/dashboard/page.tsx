@@ -234,7 +234,7 @@ export default function OfficialDashboard() {
                       ) : (
                         <Download size={16} />
                       )}
-                      Certificate
+                      {t("Certificate", "प्रमाणपत्र")}
                     </button>
                   )}
                   <button

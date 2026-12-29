@@ -250,7 +250,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
                           ) : (
                             <Download size={12} />
                           )}
-                          Download Certificate
+                          {t("Download Certificate", "प्रमाणपत्र डाउनलोड करें")}
                         </button>
                         {certificateMutation.isError && (
                           <p className="text-xs text-red-400 mt-1.5">
