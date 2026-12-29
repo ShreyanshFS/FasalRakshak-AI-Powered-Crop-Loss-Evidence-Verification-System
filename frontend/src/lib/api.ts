@@ -14,12 +14,8 @@ export interface AnomalyFlagOut {
 }
 
 export interface AIAssessmentOut {
-  crop_detected: string;
-  damage_type: string;
-  damage_percentage: number;
   quality_score: number;
-  blur_score: number;
-  weather_correlation: number;
+  weather_correlation: number | null;
   anomaly_flags: AnomalyFlagOut[];
 }
 
@@ -68,6 +64,52 @@ export interface StandardResponse<T> {
   data: T;
 }
 
+// Phase 7.3 — POST /reports/batch-export request/response shapes.
+// Matches backend/app/schemas/report.py exactly.
+export interface BatchExportDateRange {
+  start: string; // ISO-8601 date, e.g. "2026-01-01"
+  end: string;
+}
+
+export interface BatchExportRequest {
+  state: string;
+  district: string; // required by backend (min_length=1) — not optional
+  date_range: BatchExportDateRange;
+}
+
+export interface BatchExportPradhanContact {
+  name: string | null;
+  phone: string | null;
+}
+
+export interface BatchExportClaim {
+  claim_id: string;
+  farmer_name: string;
+  farmer_phone: string;
+  village: string;
+  district: string;
+  state: string;
+  crop_type: string;
+  incident_type: string;
+  incident_time: string;
+  status: string;
+  confidence_score: number;
+  damage_percentage: number | null;
+  weather_correlation: number | null;
+  evidence_reference: string | null;
+  pradhan_contact: BatchExportPradhanContact | null;
+}
+
+export interface BatchExportResponse {
+  batch_id: string;
+  state: string;
+  district: string;
+  date_range: BatchExportDateRange;
+  claim_count: number;
+  dataset_url: string | null;
+  claims: BatchExportClaim[];
+}
+
 // Create an Axios instance
 export const api = axios.create({
   baseURL: "http://localhost:8000/api",
@@ -77,28 +119,17 @@ export const api = axios.create({
 api.interceptors.request.use((config) => {
   if (typeof window !== "undefined") {
     const token = localStorage.getItem("access_token");
-    const url = config.url ?? "(unknown)";
     if (token) {
       config.headers.set("Authorization", `Bearer ${token}`);
-      console.log(`[DIAG] ${config.method?.toUpperCase()} ${url} — Authorization: Bearer ${token.substring(0, 20)}...`);
-    } else {
-      console.warn(`[DIAG] ${config.method?.toUpperCase()} ${url} — NO TOKEN in localStorage`);
     }
   }
   return config;
 });
 
-// Interceptor to log responses/errors
+// Interceptor to surface API errors consistently
 api.interceptors.response.use(
-  (response) => {
-    console.log(`[DIAG] Response ${response.status} from ${response.config.url}`);
-    return response;
-  },
+  (response) => response,
   (error) => {
-    const url = error.config?.url ?? "(unknown)";
-    const status = error.response?.status ?? "NETWORK_ERROR";
-    const detail = error.response?.data?.detail ?? error.message;
-    console.error(`[DIAG] ERROR ${status} from ${url} — ${JSON.stringify(detail)}`);
     return Promise.reject(error);
   }
 );
@@ -119,7 +150,7 @@ export const apiService = {
     const formData = new FormData();
     formData.append("status", status);
     if (remarks) formData.append("remarks", remarks);
-    
+
     const res = await api.patch<StandardResponse<any>>(`/reports/${reportId}/status`, formData);
     return res.data.data;
   },
@@ -139,18 +170,37 @@ export const apiService = {
     return res.data.data;
   },
 
+  // Phase 7.3 — Admin: compile a PMFBY handoff batch (data export only, no
+  // payment/disbursement action). Backend route is admin-role-gated.
+  compilePmfbyBatch: async (payload: BatchExportRequest) => {
+    const res = await api.post<StandardResponse<BatchExportResponse>>("/reports/batch-export", payload);
+    return res.data.data;
+  },
+
+  // Phase 7.2 — Fetch the PMFBY certificate PDF for a verified/auto_approved
+  // claim. Response is a raw PDF binary (not the StandardResponse envelope),
+  // so it's requested as a blob and paired with the filename the backend
+  // set via Content-Disposition.
+  getReportCertificate: async (reportId: string) => {
+    const res = await api.get(`/reports/${reportId}/certificate`, { responseType: "blob" });
+    const disposition = res.headers["content-disposition"] as string | undefined;
+    const match = disposition?.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || `fasalrakshak-certificate-${reportId.slice(0, 12)}.pdf`;
+    return { blob: res.data as Blob, filename };
+  },
+
   // Auth
-  login: async (phone: string, role: string = "official", password: string = "password123") => {
-    const res = await api.post<StandardResponse<{ access_token: string, role: string }>>("/auth/login", {
+  login: async (phone: string, password: string) => {
+    const res = await api.post<StandardResponse<{ access_token: string; role: string }>>("/auth/login", {
       phone,
       password,
     });
-    
+
     const { access_token } = res.data.data;
     if (typeof window !== "undefined") {
       localStorage.setItem("access_token", access_token);
     }
-    
+
     return res.data.data;
-  }
+  },
 };

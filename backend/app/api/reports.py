@@ -1,10 +1,10 @@
 """
-Loss Report endpoints — exactly per API_SPECIFICATION.md + ERROR_HANDLING.md.
+Loss Report endpoints -- exactly per API_SPECIFICATION.md + ERROR_HANDLING.md.
 
-GET  /api/reports                     — Official inbox (official | admin)
-GET  /api/reports/geo-summary         — GIS cluster summary for the map (official | admin)
-POST /api/reports/submit              — Farmer submits a new loss report (farmer)
-PATCH /api/reports/{report_id}/status — Official updates claim status (official | admin)
+GET  /api/reports                     -- Official inbox (official | admin)
+GET  /api/reports/geo-summary         -- GIS cluster summary for the map (official | admin)
+POST /api/reports/submit              -- Farmer submits a new loss report (farmer)
+PATCH /api/reports/{report_id}/status -- Official updates claim status (official | admin)
 """
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import io
 import logging
 import uuid
 from datetime import UTC, datetime
-
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
 from geoalchemy2.shape import from_shape
 from PIL import Image, UnidentifiedImageError
 from shapely.geometry import Point
@@ -30,6 +30,7 @@ from app.models.crop import Crop
 from app.models.farm import Farm
 from app.models.loss_report import LossReport
 from app.models.user import User
+from app.models.village_contact import VillageContact
 from app.schemas.common import StandardResponse
 from app.schemas.geo import GeoCluster, WeatherSummary
 from app.schemas.report import (
@@ -39,6 +40,9 @@ from app.schemas.report import (
     LossReportOut,
     ReportSubmitResponse,
 )
+from app.services.certificate_service import generate_certificate_pdf
+from app.services.exif_service import ExifGeoStatus, check_exif_geotag
+from app.services.export_service import generate_csv_export, generate_xlsx_export
 from app.services.storage_service import generate_presigned_get_url, upload_bytes
 from app.workers.consumer import publish_ai_event
 
@@ -47,9 +51,11 @@ log = logging.getLogger(__name__)
 
 VALID_STATUSES = {"verified", "rejected", "more_info_required", "under_review"}
 
-# Canonical incident types — must match the farmer dropdown and GIS map legend exactly.
+CERTIFICATE_ELIGIBLE_STATUSES = {"verified"}
+
+# Canonical incident types -- must match the farmer dropdown and GIS map legend exactly.
 # CV model coverage: Flood/Pest are partially covered; Drought/Hail/Fire/Frost/Cyclone/Landslide
-# are not explicitly modelled — the CV pipeline runs on pixels only and ignores incident_type.
+# are not explicitly modelled -- the CV pipeline runs on pixels only and ignores incident_type.
 # See ai_pipeline.py for the cv_mismatch_warning anomaly flag.
 VALID_INCIDENT_TYPES = {
     "Flood",
@@ -62,6 +68,9 @@ VALID_INCIDENT_TYPES = {
     "Landslide",
 }
 
+# Phase 9 -- drone/multispectral image content types. TIFF is included since
+# genuine multispectral captures are commonly delivered as multi-band TIFFs.
+VALID_DRONE_CONTENT_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/tiff"}
 
 
 def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) -> LossReportOut:
@@ -72,10 +81,8 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
     from geoalchemy2.shape import to_shape
     point = to_shape(report.location)
 
-    # Latest AI assessment
     ai_out = None
-    if report.ai_assessments:
-        latest_ai = report.ai_assessments[-1]
+    if report.evidence:
         latest_weather = report.weather_events[-1] if report.weather_events else None
         flags_out = [
             AnomalyFlagOut(
@@ -86,22 +93,10 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
             )
             for f in report.anomaly_flags
         ]
-        # Reconstruct blur_score from quality_score inverse (stored on evidence)
-        blur_score = 0.0
-        quality_score = 0.0
-        if report.evidence:
-            ev = report.evidence[0]
-            quality_score = float(ev.quality_score or 0.0)
-            # Reverse of normalise_blur_to_quality: blur = (quality/100)*300
-            blur_score = (quality_score / 100.0) * 300.0
-
+        quality_score = float(report.evidence[0].quality_score)
         ai_out = AIAssessmentOut(
-            crop_detected=latest_ai.crop_prediction,
-            damage_type=latest_ai.damage_type,
-            damage_percentage=float(latest_ai.damage_percentage),
             quality_score=quality_score,
-            blur_score=round(blur_score, 2),
-            weather_correlation=float(latest_weather.anomaly_score) if latest_weather else 0.0,
+            weather_correlation=float(latest_weather.anomaly_score) if latest_weather and latest_weather.anomaly_score is not None else None,
             anomaly_flags=flags_out,
         )
 
@@ -112,7 +107,7 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
         try:
             image_url = generate_presigned_get_url(obj_name)
         except Exception:
-            # 5.4.5: don't leak the raw internal MinIO object URL to the client —
+            # 5.4.5: don't leak the raw internal MinIO object URL to the client --
             # log it server-side and return None so the frontend can handle a
             # missing image gracefully instead of receiving an internal path.
             log.exception("Failed to generate presigned URL for evidence on report %s", report.id)
@@ -143,14 +138,14 @@ async def get_geo_summary(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    GET /api/reports/geo-summary — Aggregated GIS cluster data for the map view.
+    GET /api/reports/geo-summary -- Aggregated GIS cluster data for the map view.
 
     Groups loss_reports by (farm.district, farm.village), computes:
       - PostGIS centroid of all report locations in the cluster
       - Dominant incident_type (mode)
       - Average AI confidence score
       - Average rainfall_mm, anomaly_score from weather_events
-    Returns real weather data — never placeholders.
+    Returns real weather data -- never placeholders.
     """
     sql = text("""
         WITH cluster_base AS (
@@ -203,17 +198,17 @@ async def get_geo_summary(
         if rainfall is not None and anomaly is not None:
             if anomaly >= 70 and rainfall >= 50:
                 narrative = (
-                    f"Matches heavy rainfall event: {rainfall:.1f}mm recorded — "
+                    f"Matches heavy rainfall event: {rainfall:.1f}mm recorded -- "
                     "strong weather causality confirmed."
                 )
             elif anomaly >= 40:
                 narrative = (
-                    f"Moderate weather anomaly detected ({anomaly:.0f}% correlation) — "
+                    f"Moderate weather anomaly detected ({anomaly:.0f}% correlation) -- "
                     "possible causality. Manual cross-check recommended."
                 )
             else:
                 narrative = (
-                    f"No significant weather anomaly found (score: {anomaly:.0f}%) — "
+                    f"No significant weather anomaly found (score: {anomaly:.0f}%) -- "
                     "flag for manual field inspection."
                 )
         else:
@@ -246,7 +241,7 @@ async def get_loss_reports(
     _current_user: User = Depends(require_role("official", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """GET /api/reports — Official inbox, ordered newest first."""
+    """GET /api/reports -- Official inbox, ordered newest first."""
     result = await db.execute(
         select(LossReport)
         .options(
@@ -274,7 +269,7 @@ async def get_my_reports(
     current_user: User = Depends(require_role("farmer")),
     db: AsyncSession = Depends(get_db),
 ):
-    """GET /api/reports/me — Farmer inbox, ordered newest first."""
+    """GET /api/reports/me -- Farmer inbox, ordered newest first."""
     result = await db.execute(
         select(LossReport)
         .where(LossReport.farmer_id == current_user.id)
@@ -310,19 +305,20 @@ async def submit_loss_report(
     incident_time: str = Form(...),   # ISO-8601 string
     description: str = Form("", max_length=1000),
     file: UploadFile = File(...),
+    drone_image: UploadFile | None = File(None),  # Phase 9 -- optional multispectral/drone capture
     current_user: User = Depends(require_role("farmer")),
     db: AsyncSession = Depends(get_db),
 ):
-    """POST /api/reports/submit — Farmer submits a new loss report with evidence image."""
-    # ── Validate declared content-type (cheap first check, client-controlled —
-    # NOT trusted alone, see magic-byte check below) ─────────────────────────
+    """POST /api/reports/submit -- Farmer submits a new loss report with evidence image."""
+    # -- Validate declared content-type (cheap first check, client-controlled --
+    # NOT trusted alone, see magic-byte check below) -----------------------
     if file.content_type not in {"image/jpeg", "image/jpg", "image/png", "image/webp"}:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Evidence file must be JPEG, PNG, or WebP.",
         )
 
-    # ── Validate incident_type against canonical whitelist ───────────────────
+    # -- Validate incident_type against canonical whitelist -----------------
     if incident_type not in VALID_INCIDENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -332,7 +328,14 @@ async def submit_loss_report(
             ),
         )
 
-    # ── Resolve or create Farm for this farmer ───────────────────────────────
+    # -- Validate drone_image content-type up front, if provided ------------
+    if drone_image is not None and drone_image.content_type not in VALID_DRONE_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Drone image must be JPEG, PNG, WebP, or TIFF.",
+        )
+
+    # -- Resolve or create Farm for this farmer ------------------------------
     farm_result = await db.execute(
         select(Farm).where(
             Farm.farmer_id == current_user.id,
@@ -354,7 +357,7 @@ async def submit_loss_report(
         db.add(farm)
         await db.flush()
 
-    # ── Resolve or create Crop ───────────────────────────────────────────────
+    # -- Resolve or create Crop ------------------------------------------------
     crop_result = await db.execute(
         select(Crop).where(Crop.farm_id == farm.id, Crop.crop_type == crop_type)
     )
@@ -364,7 +367,7 @@ async def submit_loss_report(
         db.add(crop)
         await db.flush()
 
-    # ── Parse incident_time ──────────────────────────────────────────────────
+    # -- Parse incident_time ----------------------------------------------------
     try:
         parsed_time = datetime.fromisoformat(incident_time)
     except ValueError:
@@ -373,7 +376,7 @@ async def submit_loss_report(
             detail="incident_time must be a valid ISO-8601 datetime string.",
         )
 
-    # ── Create LossReport record ─────────────────────────────────────────────
+    # -- Create LossReport record -----------------------------------------------
     loss_report = LossReport(
         farmer_id=current_user.id,
         farm_id=farm.id,
@@ -389,9 +392,9 @@ async def submit_loss_report(
     db.add(loss_report)
     await db.flush()   # get loss_report.id before commit
 
-    # ── Upload image to MinIO ────────────────────────────────────────────────
+    # -- Upload ground evidence image to MinIO -----------------------------------
     # 5.4.3: read in bounded chunks so an oversized upload can't be fully
-    # loaded into memory before we notice — abort as soon as the cap is hit.
+    # loaded into memory before we notice -- abort as soon as the cap is hit.
     max_size = settings.max_upload_size_bytes
     chunks: list[bytes] = []
     total = 0
@@ -415,7 +418,7 @@ async def submit_loss_report(
         )
 
     # 5.4.3: the declared content-type header is client-supplied and trivially
-    # spoofable — actually decode the bytes to confirm this is a real image,
+    # spoofable -- actually decode the bytes to confirm this is a real image,
     # not just something labelled image/jpeg.
     try:
         probe = Image.open(io.BytesIO(image_bytes))
@@ -426,18 +429,104 @@ async def submit_loss_report(
             detail="Evidence file is not a valid image.",
         )
 
+    # -- Phase H: EXIF Geotag Verification ------------------------------------
+    # H.1: extract GPS EXIF; H.2: compare to farm location; H.3: flag result.
+    # Done before the upload so we don't store and then immediately discard
+    # the bytes; image_bytes is still in-memory at this point.
+    exif_result = check_exif_geotag(
+        image_bytes=image_bytes,
+        farm_lat=lat,
+        farm_lng=lng,
+        tolerance_km=settings.exif_geotag_tolerance_km,
+    )
+    log.info(
+        "EXIF geotag check for report %s: status=%s distance_km=%s",
+        loss_report.id,
+        exif_result.status,
+        exif_result.distance_km,
+    )
+
+    # Map each outcome to an AnomalyFlag (MATCH needs no flag).
+    if exif_result.status == ExifGeoStatus.MISMATCH:
+        db.add(AnomalyFlag(
+            loss_report_id=loss_report.id,
+            flag_type="location_mismatch",
+            severity="critical",
+            reason=exif_result.detail,
+            score=float(exif_result.distance_km) if exif_result.distance_km is not None else None,
+        ))
+    elif exif_result.status == ExifGeoStatus.NO_GPS:
+        db.add(AnomalyFlag(
+            loss_report_id=loss_report.id,
+            flag_type="unverified_location",
+            severity="warning",
+            reason=exif_result.detail,
+            score=None,
+        ))
+    elif exif_result.status == ExifGeoStatus.PARSE_ERR:
+        # Corrupt EXIF — treat as unverified, but note the parse problem.
+        db.add(AnomalyFlag(
+            loss_report_id=loss_report.id,
+            flag_type="unverified_location",
+            severity="info",
+            reason=exif_result.detail,
+            score=None,
+        ))
+    # ExifGeoStatus.MATCH: GPS verified — no flag required.
+
     object_name = f"evidence/{loss_report.id}/{uuid.uuid4().hex}.jpg"
     upload_bytes(object_name, image_bytes, content_type=file.content_type or "image/jpeg")
 
+    # -- Upload optional drone/multispectral image to MinIO (Phase 9) -----------
+    # Same bounded-read + magic-byte pattern as the ground photo above. Kept
+    # entirely best-effort: any failure here should not block a valid claim
+    # submission, so validation failures raise, but the image itself is
+    # optional and its absence changes nothing downstream (ai_pipeline.py
+    # treats a missing drone image as ndvi_score=None).
+    drone_object_name: str | None = None
+    if drone_image is not None:
+        drone_chunks: list[bytes] = []
+        drone_total = 0
+        while True:
+            chunk = await drone_image.read(1024 * 1024)
+            if not chunk:
+                break
+            drone_total += len(chunk)
+            if drone_total > max_size:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Drone image exceeds the {max_size // (1024 * 1024)} MB limit.",
+                )
+            drone_chunks.append(chunk)
+        drone_bytes = b"".join(drone_chunks)
+
+        if drone_bytes:
+            try:
+                drone_probe = Image.open(io.BytesIO(drone_bytes))
+                drone_probe.verify()
+            except (UnidentifiedImageError, OSError):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Drone image is not a valid image.",
+                )
+            drone_ext = (drone_image.content_type or "image/jpeg").split("/")[-1]
+            drone_object_name = f"evidence/{loss_report.id}/drone-{uuid.uuid4().hex}.{drone_ext}"
+            upload_bytes(
+                drone_object_name,
+                drone_bytes,
+                content_type=drone_image.content_type or "image/jpeg",
+            )
+
     await db.commit()
 
-    # ── Publish event to Redis Stream → triggers AI pipeline ─────────────────
+    # -- Publish event to Redis Stream -> triggers AI pipeline -------------------
     await publish_ai_event(
         redis_url=settings.redis_url,
         loss_report_id=str(loss_report.id),
         object_name=object_name,
         lat=lat,
         lon=lng,
+        drone_object_name=drone_object_name,
     )
 
     return StandardResponse(
@@ -460,7 +549,7 @@ async def update_report_status(
     current_user: User = Depends(require_role("official", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """PATCH /api/reports/{report_id}/status — Official updates claim status with audit log."""
+    """PATCH /api/reports/{report_id}/status -- Official updates claim status with audit log."""
     if new_status not in VALID_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -492,4 +581,131 @@ async def update_report_status(
             "status": new_status,
             "remarks": remarks,
         },
+    )
+
+
+@router.get("/{report_id}/certificate")
+async def get_report_certificate(
+    report_id: uuid.UUID,
+    current_user: User = Depends(require_role("farmer", "official", "admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    GET /api/reports/{report_id}/certificate -- Phase 7.2.
+    Generates a PMFBY-handoff PDF certificate for an approved claim.
+    Farmers may only fetch their own reports; officials/admins can fetch any.
+    """
+    result = await db.execute(
+        select(LossReport)
+        .where(LossReport.id == report_id)
+        .options(
+            selectinload(LossReport.farmer),
+            selectinload(LossReport.farm).selectinload(Farm.village_contact),
+            selectinload(LossReport.crop),
+            selectinload(LossReport.ai_assessments),
+        )
+    )
+    report = result.scalar_one_or_none()
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+
+    if current_user.role == "farmer" and report.farmer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only access certificates for your own reports.",
+        )
+
+    if report.status not in CERTIFICATE_ELIGIBLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Certificate not available -- claim status is '{report.status}'. "
+                f"Must be one of {CERTIFICATE_ELIGIBLE_STATUSES} to issue a certificate."
+            ),
+        )
+
+    pdf_bytes = generate_certificate_pdf(
+        report=report,
+        farmer=report.farmer,
+        farm=report.farm,
+        crop=report.crop,
+        village_contact=report.farm.village_contact,
+    )
+
+    filename = f"fasalrakshak-certificate-{report.id.hex[:12]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/export")
+async def export_reports(
+    format: str = Query("xlsx", pattern="^(xlsx|csv)$"),
+    pmfby_ready_only: bool = Query(
+        True, description="If true (default), only 'verified' claims are included."
+    ),
+    status_filter: str | None = Query(
+        None, alias="status",
+        description="Comma-separated statuses to include, overrides pmfby_ready_only if set.",
+    ),
+    from_date: str | None = Query(None, description="ISO date, filters incident_time >= this date."),
+    to_date: str | None = Query(None, description="ISO date, filters incident_time <= this date."),
+    current_user: User = Depends(require_role("official", "admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    GET /api/reports/export -- Phase 7.3. Batch CSV/XLSX export for PMFBY handoff.
+    Defaults to only PMFBY-ready claims (verified); pass
+    ?status=a,b,c to override, or ?pmfby_ready_only=false for everything.
+    """
+    query = select(LossReport).options(
+        selectinload(LossReport.farmer),
+        selectinload(LossReport.farm),
+        selectinload(LossReport.crop),
+    )
+
+    if status_filter:
+        statuses = {s.strip() for s in status_filter.split(",") if s.strip()}
+        query = query.where(LossReport.status.in_(statuses))
+    elif pmfby_ready_only:
+        query = query.where(LossReport.status.in_(CERTIFICATE_ELIGIBLE_STATUSES))
+
+    if from_date:
+        try:
+            query = query.where(LossReport.incident_time >= datetime.fromisoformat(from_date))
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="from_date must be an ISO date (YYYY-MM-DD).",
+            )
+    if to_date:
+        try:
+            query = query.where(LossReport.incident_time <= datetime.fromisoformat(to_date))
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="to_date must be an ISO date (YYYY-MM-DD).",
+            )
+
+    query = query.order_by(LossReport.incident_time.desc())
+    result = await db.execute(query)
+    reports = list(result.scalars().all())
+
+    timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+
+    if format == "csv":
+        content = generate_csv_export(reports)
+        media_type = "text/csv"
+        filename = f"fasalrakshak-export-{timestamp}.csv"
+    else:
+        content = generate_xlsx_export(reports)
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename = f"fasalrakshak-export-{timestamp}.xlsx"
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

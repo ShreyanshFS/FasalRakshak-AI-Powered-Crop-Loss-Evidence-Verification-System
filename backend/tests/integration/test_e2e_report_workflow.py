@@ -59,7 +59,7 @@ async def _wait_for_ai_processing(
     official_token: str,
     report_id: str,
     *,
-    timeout_sec: float = 180.0,
+    timeout_sec: float = 45.0,
     poll_interval: float = 3.0,
 ) -> dict:
     """Poll official inbox until confidence_score and ai_assessment are populated."""
@@ -74,9 +74,8 @@ async def _wait_for_ai_processing(
         if match:
             last_status = match
             ai = match.get("ai_assessment")
-            if match["confidence_score"] > 0 and ai is not None:
-                if ai.get("quality_score", 0) > 0 or ai.get("weather_correlation", 0) >= 0:
-                    return match
+            if ai is not None and match["status"] == "under_review":
+                return match
         await asyncio.sleep(poll_interval)
 
     pytest.fail(
@@ -152,10 +151,8 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
 
     # Score breakdown fields exposed via API
     assert ai["quality_score"] > 0, "quality score (Q) should be populated from CV blur analysis"
-    assert ai["crop_detected"], "CV crop prediction should be set"
-    assert ai["damage_type"], "CV damage type should be set"
-    assert 0 <= ai["damage_percentage"] <= 100
-    assert ai["weather_correlation"] >= 0, "weather correlation (W) should be populated"
+    assert not {"crop_detected", "damage_type", "damage_percentage"}.intersection(ai)
+    assert ai["weather_correlation"] is None or 0 <= ai["weather_correlation"] <= 100
     assert report["evidence_image_url"], "presigned evidence URL should be available"
 
     # Flood is CV-covered — should NOT have cv_mismatch_warning
@@ -165,7 +162,7 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
     )
 
     # Status should reflect AI auto-verdict (under_review, auto_approved, or auto_rejected)
-    assert report["status"] in {"under_review", "auto_approved", "auto_rejected", "submitted"}
+    assert report["status"] == "under_review"
 
     # ── 4. Official verifies the claim ───────────────────────────────────────
     verify_resp = await client.patch(
@@ -242,7 +239,7 @@ async def test_official_can_reject_report(client: AsyncClient):
     assert submit_resp.status_code == 201
     report_id = submit_resp.json()["data"]["id"]
 
-    await _wait_for_ai_processing(client, official_token, report_id, timeout_sec=180.0)
+    await _wait_for_ai_processing(client, official_token, report_id, timeout_sec=45.0)
 
     reject_resp = await client.patch(
         f"/api/reports/{report_id}/status",

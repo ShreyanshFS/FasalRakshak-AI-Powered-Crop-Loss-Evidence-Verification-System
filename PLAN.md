@@ -17,13 +17,13 @@ Baseline 11c13cc on feature/mvp-readiness from 23d69b0. Original counts reproduc
 ## P0 · Days 1–4 · Safe startup and access
 
 - [x] **01. Establish the baseline.** Check status, branch and dependency versions. Reproduce pytest, TypeScript and lint results. Verify the branch contains the existing work and record any change from 6 passed, 2 skipped, 1 collection error, 2 type errors and 14 lint errors with 5 warnings.
-- [ ] **02. Prevent unintended side effects.** Default SMS and demo seeding to off. Isolate the destructive spatial schema script from normal test runs. Verify a clean startup creates no demo accounts, sends no SMS and leaves existing data intact.
-- [ ] **03. Secure configuration.** Replace embedded service passwords with environment settings, require a private signing key and restrict exposed service ports. Verify startup rejects missing required secrets, local services remain reachable and no secret values enter Git or logs.
-- [ ] **04. Restore the test environment.** Locate Docker and Compose, reconcile Python dependency lists and declare the missing fakeredis test dependency. Request installation approval where needed. Verify Docker Compose configuration, pip check and all eight rate-limiter tests.
-- [ ] **05. Verify schema creation.** Start isolated PostgreSQL, Redis and MinIO instances with separate test storage. Reconcile Alembic and startup table creation. Verify PostGIS and vector, upgrade a fresh database to head twice, then check a representative existing schema on a backup copy.
-- [ ] **06. Separate health and readiness.** Keep liveness available when Redis fails and preserve rate limits on protected routes. Verify liveness returns 200, readiness reports unavailable dependencies and recovers when all three services return.
-- [ ] **07. Fix sign-in.** Correct both three-argument login calls, remove public official registration and restrict redirects to valid local destinations. Verify TypeScript passes, correct credentials work, wrong credentials fail and public sign-up creates only farmers.
-- [ ] **08. Verify roles.** Update integration tests to provision officials through an administrator. Verify a farmer cannot review reports, an official cannot provision admins and an admin can create an official.
+- [x] **02. Prevent unintended side effects.** Default SMS and demo seeding to off. Isolate the destructive spatial schema script from normal test runs. Verify a clean startup creates no demo accounts, sends no SMS and leaves existing data intact.
+- [x] **03. Secure configuration.** Replace embedded service passwords with environment settings, require a private signing key and restrict exposed service ports. Verify startup rejects missing required secrets, local services remain reachable and no secret values enter Git or logs.
+- [x] **04. Restore the test environment.** Locate Docker and Compose, reconcile Python dependency lists and declare the missing fakeredis test dependency. Request installation approval where needed. Verify Docker Compose configuration, pip check and all eight rate-limiter tests.
+- [x] **05. Verify schema creation.** Start isolated PostgreSQL, Redis and MinIO instances with separate test storage. Reconcile Alembic and startup table creation. Verify PostGIS and vector, upgrade a fresh database to head twice, then check a representative existing schema on a backup copy.
+- [x] **06. Separate health and readiness.** Keep liveness available when Redis fails and preserve rate limits on protected routes. Verify liveness returns 200, readiness reports unavailable dependencies and recovers when all three services return.
+- [x] **07. Fix sign-in.** Correct both three-argument login calls, remove public official registration and restrict redirects to valid local destinations. Verify TypeScript passes, correct credentials work, wrong credentials fail and public sign-up creates only farmers.
+- [x] **08. Verify roles.** Update integration tests to provision officials through an administrator. Verify a farmer cannot review reports, an official cannot provision admins and an admin can create an official.
 - [ ] **09. Complete session handling.** Connect refresh and logout, handle expired sessions and validate registration inputs. Verify renewal, revocation, failed refresh and account switching without losing unsent claims.
 - [ ] **10. Require human decisions.** Exclude the random classifier from processing, scores, explanations and certificates. Disable automatic claim decisions. Verify processing needs no model download and only an authorized reviewer can approve or reject, even at extreme scores.
 
@@ -79,3 +79,12 @@ These are planned steps. Task 24 will supply commands verified against the finis
 - [ ] **29. Validate drone analysis.** Distinguish RGB proxies from genuine multispectral measurements throughout storage, review and exports. Verify known imagery and missing-band behavior.
 - [ ] **30. Validate village alerts.** Check opt-in, recipient selection, retry limits and duplicate suppression without sending SMS. Require explicit paid-service and sending permission before any live test.
 - [ ] **31. Complete advanced PMFBY handoff.** Confirm the recipient's required format and authorization. Validate the exported file against that specification before any external transfer.
+
+## Verification log
+
+- 02 / 4795dfc. Startup left zero farmers and contacts in the fresh database. Disabled dispatch returned without touching the queue.
+- 03 / ce9ae3b. Compose services healthy on loopback with generated test credentials. A short production signing key was rejected.
+- 04 / ba8cf35. Docker Desktop 29.7.2 and Compose 5.3.1 found. pip check and 14 unit tests passed.
+- 05 / b135009. Alembic reached head twice and on a clone of the isolated test database. The original user database was not copied or migrated. Test a legacy backup separately before any upgrade.
+- 06 / b736cc1. Healthy GET / and /ready returned 200. Unreachable Redis produced 200 and 503 respectively and 503 on protected requests.
+- 07 / d23dcbe and 08 / 2d23247. TypeScript and sign-in lint passed. Real API integration passed for sign-in, invalid password, administrator provisioning and forbidden role checks.

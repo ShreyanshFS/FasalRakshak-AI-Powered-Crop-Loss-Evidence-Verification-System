@@ -134,9 +134,9 @@ async def fetch_weather_correlation(
         data = resp.json()
 
     daily = data.get("daily", {})
-    rainfall = float((daily.get("rain_sum") or [0.0])[0] or 0.0)
-    temp = float((daily.get("temperature_2m_max") or [30.0])[0] or 30.0)
-    wind = float((daily.get("wind_speed_10m_max") or [10.0])[0] or 10.0)
+    rainfall = float(daily["rain_sum"][0])
+    temp = float(daily["temperature_2m_max"][0])
+    wind = float(daily["wind_speed_10m_max"][0])
 
     event_type = _derive_event_type(rainfall, wind, temp)
     anomaly_score = _compute_anomaly_score(incident_type, rainfall, wind, temp)

@@ -1,76 +1,67 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, CloudRain, Fingerprint, Activity, Clock, Loader2, MapPin, Layers } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, CloudRain, Fingerprint, Activity, Clock, Loader2, MapPin, Layers, Download, FileDown, X } from "lucide-react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiService, LossReportOut, GeoCluster } from "@/lib/api";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
+// Phase 7.2 — mirrors backend CERTIFICATE_ELIGIBLE_STATUSES in reports.py;
+// a certificate can only be issued once a claim is actually approved.
+const CERTIFICATE_ELIGIBLE_STATUSES = new Set(["verified", "auto_approved"]);
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function OfficialDashboard() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<"map" | "list">("list");
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [remarks, setRemarks] = useState("");
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [showBatchExport, setShowBatchExport] = useState(false);
   const queryClient = useQueryClient();
 
-  // Ensure an official-role token is in localStorage before firing any query
+  // Phase 5 — real auth gate. Replaces the old hardcoded official demo
+  // auto-login/auto-register loop. Requires an "official" or "admin" role
+  // token; anything else (missing, expired, or a "farmer" token) sends the
+  // user to /login with a redirect back to /dashboard.
   useEffect(() => {
-    const OFFICIAL_PHONE = "demo_official_001";
-    const OFFICIAL_PASS  = "official123";
-
-    const ensureOfficialAuth = async () => {
+    const checkAuth = () => {
+      const token = localStorage.getItem("access_token");
+      if (!token) {
+        router.replace("/login?redirect=%2Fdashboard");
+        return;
+      }
       try {
-        // Check if current token already has official/admin role
-        const existing = localStorage.getItem("access_token");
-        if (existing) {
-          const payload = JSON.parse(atob(existing.split(".")[1]));
-          if (payload.role === "official" || payload.role === "admin") {
-            console.log("[DIAG] Dashboard — existing token is official role, skipping re-login");
-            setAuthReady(true);
-            return;
-          }
-          console.warn("[DIAG] Dashboard — existing token role:", payload.role, "— logging in as official");
+        const payload = JSON.parse(atob(token.split(".")[1]));
+        if (payload.role !== "official" && payload.role !== "admin") {
+          router.replace("/login?redirect=%2Fdashboard");
+          return;
         }
-        // Login as fixed official demo account
-        try {
-          const res = await apiService.login(OFFICIAL_PHONE, "official", OFFICIAL_PASS);
-          console.log("[DIAG] Dashboard official login SUCCESS — role:", res.role);
-        } catch {
-          // Login failed — attempt registration (handles both "user not found" and "wrong password" cases)
-          console.log("[DIAG] Dashboard — attempting registration of official demo user");
-          try {
-            await api.post("/auth/register", {
-              name: "Demo Official",
-              phone: OFFICIAL_PHONE,
-              password: OFFICIAL_PASS,
-              role: "official",
-              language: "en",
-            });
-          } catch (regErr: any) {
-            if (regErr?.response?.status !== 409) {
-              console.error("[DIAG] Registration error:", regErr?.response?.status);
-            } else {
-              console.log("[DIAG] Official user already exists (409), proceeding to login...");
-            }
-          }
-          // Always attempt login after register (whether 201 or 409)
-          const res2 = await apiService.login(OFFICIAL_PHONE, "official", OFFICIAL_PASS);
-          console.log("[DIAG] Dashboard post-register login SUCCESS — role:", res2.role);
-        }
-      } catch (e) {
-        console.error("[DIAG] Dashboard auth failed:", e);
-        setAuthError("Could not authenticate as official. Backend may be unreachable.");
-      } finally {
+        setUserRole(payload.role);
         setAuthReady(true);
+      } catch {
+        router.replace("/login?redirect=%2Fdashboard");
       }
     };
     // Defer to next tick — avoids "Router action dispatched before initialization" in Next.js 16
-    const timer = setTimeout(ensureOfficialAuth, 0);
+    const timer = setTimeout(checkAuth, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [router]);
 
   // Fetch Reports — only after official token is confirmed
   const { data: reports, isLoading, isError, error } = useQuery({
@@ -91,12 +82,18 @@ export default function OfficialDashboard() {
 
   // Update Status Mutation
   const mutation = useMutation({
-    mutationFn: ({ id, status, rmk }: { id: string, status: string, rmk: string }) => 
+    mutationFn: ({ id, status, rmk }: { id: string, status: string, rmk: string }) =>
       apiService.updateReportStatus(id, status, rmk),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["reports"] });
       setRemarks("");
     }
+  });
+
+  // Phase 7.2 — Download Certificate mutation
+  const certificateMutation = useMutation({
+    mutationFn: (reportId: string) => apiService.getReportCertificate(reportId),
+    onSuccess: ({ blob, filename }) => downloadBlob(blob, filename),
   });
 
   const selectedReport = reports?.find(r => r.id === selectedReportId) || null;
@@ -122,26 +119,34 @@ export default function OfficialDashboard() {
           </Link>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={18} />
-            <input 
-              type="text" 
-              placeholder="Search reports or farmers..." 
+            <input
+              type="text"
+              placeholder="Search reports or farmers..."
               className="w-full bg-input border border-border rounded-lg pl-10 pr-4 py-2.5 text-sm text-white focus:ring-2 focus:ring-primary outline-none"
             />
           </div>
           <div className="flex gap-2 mt-4 p-1 bg-zinc-900 rounded-lg">
-            <button 
+            <button
               onClick={() => { console.log("[DIAG] Inbox tab clicked — activeTab before:", activeTab); setActiveTab("list"); }}
               className={`flex-1 flex items-center justify-center gap-2 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "list" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
               <List size={16} /> Inbox
             </button>
-            <button 
+            <button
               onClick={() => { console.log("[DIAG] GIS Map tab clicked — activeTab before:", activeTab); setActiveTab("map"); }}
               className={`flex-1 flex items-center justify-center gap-2 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "map" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
               <MapIcon size={16} /> GIS Map
             </button>
           </div>
+          {userRole === "admin" && (
+            <button
+              onClick={() => setShowBatchExport(true)}
+              className="w-full mt-3 flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-lg bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 transition-colors"
+            >
+              <FileDown size={16} /> Compile PMFBY Batch
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -158,7 +163,7 @@ export default function OfficialDashboard() {
               <p className="text-red-400 text-sm">{(error as any)?.message || "Failed to load reports."}</p>
             </div>
           ) : reports?.map((report) => (
-            <div 
+            <div
               key={report.id}
               onClick={() => setSelectedReportId(report.id)}
               className={`p-4 rounded-xl cursor-pointer transition-all border ${selectedReportId === report.id ? "bg-primary/10 border-primary/50" : "bg-zinc-900/50 border-transparent hover:bg-zinc-900"}`}
@@ -191,7 +196,7 @@ export default function OfficialDashboard() {
 
       {/* MAIN CONTENT AREA */}
       <main className="flex-1 relative flex bg-zinc-950">
-        
+
         {activeTab === "map" && (
           <ClusteredMapComponent clusters={geoClusters || []} />
         )}
@@ -203,21 +208,35 @@ export default function OfficialDashboard() {
               <div>
                 <h2 className="text-3xl font-display font-bold text-white mb-2">Claim ID: <span className="text-zinc-500 font-mono text-xl">{selectedReport.id.split('-')[0]}</span></h2>
                 <p className="text-zinc-400 flex items-center gap-2 text-sm">
-                  <MapPin size={14} /> {selectedReport.village}, {selectedReport.district} 
+                  <MapPin size={14} /> {selectedReport.village}, {selectedReport.district}
                   <span className="text-zinc-600 font-mono">({selectedReport.location.lat.toFixed(4)}, {selectedReport.location.lng.toFixed(4)})</span>
                 </p>
                 <p className="text-zinc-400 text-sm mt-1">Incident: {selectedReport.incident_type}</p>
               </div>
               <div className="flex flex-col items-end gap-2">
                 <div className="flex gap-2">
-                  <button 
+                  {CERTIFICATE_ELIGIBLE_STATUSES.has(selectedReport.status) && (
+                    <button
+                      onClick={() => certificateMutation.mutate(selectedReport.id)}
+                      disabled={certificateMutation.isPending}
+                      className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-primary/10 text-primary hover:bg-primary/20 transition-colors border border-primary/20 disabled:opacity-50"
+                    >
+                      {certificateMutation.isPending ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <Download size={16} />
+                      )}
+                      Certificate
+                    </button>
+                  )}
+                  <button
                     onClick={() => handleStatusUpdate("verified")}
                     disabled={mutation.isPending}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition-colors border border-emerald-500/20 disabled:opacity-50"
                   >
                     <CheckCircle2 size={16} /> Approve
                   </button>
-                  <button 
+                  <button
                     onClick={() => handleStatusUpdate("rejected")}
                     disabled={mutation.isPending}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors border border-red-500/20 disabled:opacity-50"
@@ -225,11 +244,16 @@ export default function OfficialDashboard() {
                     <XCircle size={16} /> Reject
                   </button>
                 </div>
-                <input 
-                  type="text" 
+                {certificateMutation.isError && (
+                  <p className="text-xs text-red-400">
+                    {(certificateMutation.error as any)?.response?.data?.detail || "Could not generate certificate."}
+                  </p>
+                )}
+                <input
+                  type="text"
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Audit remarks (optional)" 
+                  placeholder="Audit remarks (optional)"
                   className="bg-input border border-border text-xs text-white rounded px-3 py-1.5 w-full outline-none focus:border-primary"
                 />
               </div>
@@ -249,30 +273,18 @@ export default function OfficialDashboard() {
               {/* AI Score Breakdown */}
               <div className="col-span-1 flex flex-col gap-4">
                 <div className="bg-card p-6 rounded-2xl border-t-4 border-t-primary shadow-xl">
-                  <h3 className="text-zinc-400 text-sm font-medium mb-1">Composite AI Confidence</h3>
+                  <h3 className="text-zinc-400 text-sm font-medium mb-1">Composite Evidence score</h3>
                   <div className="text-5xl font-display font-bold text-white mb-4">
                     {selectedReport.confidence_score}<span className="text-xl text-zinc-500">%</span>
                   </div>
-                  
+
                   {selectedReport.ai_assessment ? (
                     <div className="space-y-4">
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-zinc-400 text-ellipsis overflow-hidden whitespace-nowrap max-w-[120px]">{selectedReport.ai_assessment.damage_type} (CV)</span>
-                          <span className="text-emerald-400">{selectedReport.ai_assessment.damage_percentage}%</span>
-                        </div>
-                        <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-400 transition-all duration-1000" style={{ width: `${selectedReport.ai_assessment.damage_percentage}%` }} />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-zinc-400 flex items-center gap-1"><CloudRain size={12}/> Weather Match</span>
-                          <span className="text-emerald-400">{selectedReport.ai_assessment.weather_correlation}%</span>
-                        </div>
-                        <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-400 transition-all duration-1000" style={{ width: `${selectedReport.ai_assessment.weather_correlation}%` }} />
-                        </div>
+                      <p className="text-xs text-zinc-300">Damage assessment requires official review.</p>
+                      <div className="flex justify-between text-xs">
+                        <span className="flex gap-1"><CloudRain size={12}/> Weather match</span>
+                        <span>{selectedReport.ai_assessment.weather_correlation == null
+                          ? "Unavailable" : selectedReport.ai_assessment.weather_correlation + "%"}</span>
                       </div>
                       <div>
                         <div className="flex justify-between text-xs mb-1">
@@ -291,7 +303,7 @@ export default function OfficialDashboard() {
 
                 <div className="bg-card p-6 rounded-2xl flex-1 shadow-xl overflow-y-auto">
                   <h3 className="text-zinc-400 text-sm font-medium mb-4">Integrity Flags</h3>
-                  
+
                   {selectedReport.ai_assessment?.anomaly_flags.length === 0 ? (
                     <div className="flex items-start gap-3 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
                       <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
@@ -316,7 +328,7 @@ export default function OfficialDashboard() {
             </div>
           </div>
         )}
-        
+
         {!selectedReport && activeTab === "list" && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center text-zinc-500 bg-background/50 backdrop-blur-sm">
             <List size={48} className="mb-4 opacity-20" />
@@ -324,6 +336,158 @@ export default function OfficialDashboard() {
           </div>
         )}
       </main>
+
+      {showBatchExport && <BatchExportModal onClose={() => setShowBatchExport(false)} />}
+    </div>
+  );
+}
+
+// ── Phase 7.3 — Admin modal to compile a PMFBY handoff batch ──────────────────
+function BatchExportModal({ onClose }: { onClose: () => void }) {
+  const [state, setState] = useState("");
+  const [district, setDistrict] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      apiService.compilePmfbyBatch({
+        state,
+        district,
+        date_range: { start, end },
+      }),
+  });
+
+  // Backend requires district (min_length=1) — not optional, unlike a typical filter.
+  const canSubmit =
+    state.trim().length > 0 && district.trim().length > 0 && start.length > 0 && end.length > 0 && !mutation.isPending;
+  const result = mutation.data;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+      <div className="w-full max-w-lg bg-card border border-border rounded-2xl shadow-2xl p-6 relative max-h-[85vh] overflow-y-auto">
+        <button
+          onClick={onClose}
+          className="absolute top-4 right-4 text-zinc-500 hover:text-white transition-colors"
+        >
+          <X size={18} />
+        </button>
+
+        <h2 className="text-lg font-display font-bold text-white mb-1 flex items-center gap-2">
+          <FileDown size={18} className="text-primary" /> Compile PMFBY Batch
+        </h2>
+        <p className="text-xs text-zinc-500 mb-5">
+          Data export only — no payment or disbursement action is performed.
+        </p>
+
+        {!mutation.isSuccess ? (
+          <div className="flex flex-col gap-3">
+            <div>
+              <label className="text-xs text-zinc-400 mb-1 block">State *</label>
+              <input
+                type="text"
+                value={state}
+                onChange={(e) => setState(e.target.value)}
+                placeholder="e.g. Uttar Pradesh"
+                className="w-full bg-input border border-border rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-zinc-400 mb-1 block">District *</label>
+              <input
+                type="text"
+                value={district}
+                onChange={(e) => setDistrict(e.target.value)}
+                placeholder="e.g. Kanpur Nagar"
+                className="w-full bg-input border border-border rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-zinc-400 mb-1 block">From *</label>
+                <input
+                  type="date"
+                  value={start}
+                  onChange={(e) => setStart(e.target.value)}
+                  className="w-full bg-input border border-border rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-zinc-400 mb-1 block">To *</label>
+                <input
+                  type="date"
+                  value={end}
+                  onChange={(e) => setEnd(e.target.value)}
+                  className="w-full bg-input border border-border rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+
+            {mutation.isError && (
+              <p className="text-xs text-red-400">
+                {(mutation.error as any)?.response?.data?.detail || "Failed to compile batch."}
+              </p>
+            )}
+
+            <button
+              onClick={() => mutation.mutate()}
+              disabled={!canSubmit}
+              className="mt-2 flex items-center justify-center gap-2 py-2.5 rounded-xl font-semibold bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-40"
+            >
+              {mutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+              Compile Batch
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-start gap-3 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+              <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
+              <p className="text-xs leading-relaxed">Batch compiled successfully. No payment action was performed.</p>
+            </div>
+
+            <div className="bg-zinc-950 border border-border rounded-lg p-3 text-xs space-y-1">
+              <p className="text-zinc-400">Batch ID: <span className="text-white font-mono">{result?.batch_id}</span></p>
+              <p className="text-zinc-400">Location: <span className="text-white">{result?.district}, {result?.state}</span></p>
+              <p className="text-zinc-400">Date range: <span className="text-white">{result?.date_range.start} → {result?.date_range.end}</span></p>
+              <p className="text-zinc-400">Claims included: <span className="text-white">{result?.claim_count}</span></p>
+              {result?.dataset_url && (
+                <a
+                  href={result.dataset_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 mt-1 text-primary hover:underline"
+                >
+                  <Download size={12} /> Download dataset
+                </a>
+              )}
+            </div>
+
+            {result && result.claims.length > 0 && (
+              <div className="border border-border rounded-lg divide-y divide-border max-h-64 overflow-y-auto">
+                {result.claims.map((claim) => (
+                  <div key={claim.claim_id} className="p-3 text-xs">
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="text-white font-medium">{claim.farmer_name}</span>
+                      <span className="text-zinc-500">{claim.crop_type}</span>
+                    </div>
+                    <div className="flex justify-between text-zinc-500">
+                      <span>{claim.village}</span>
+                      <span>{claim.confidence_score}% confidence</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={onClose}
+              className="py-2.5 rounded-xl font-semibold bg-zinc-800 text-white hover:bg-zinc-700 transition-colors"
+            >
+              Done
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -567,7 +731,7 @@ function buildPopupHTML(p: any): string {
 
       <div style="margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; font-size:11px; color:#a1a1aa; margin-bottom:4px;">
-          <span>Avg AI Confidence</span>
+          <span>Avg Evidence score</span>
           <span style="color:${confColor}; font-weight:700;">${confBar}%</span>
         </div>
         <div style="height:5px; background:#27272a; border-radius:99px; overflow:hidden;">

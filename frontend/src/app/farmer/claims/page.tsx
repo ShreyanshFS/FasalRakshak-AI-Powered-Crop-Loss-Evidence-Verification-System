@@ -1,10 +1,26 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiService, LossReportOut } from "@/lib/api";
-import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Cpu, Calendar } from "lucide-react";
+import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Cpu, Calendar, CloudRain, ChevronRight, Download, Loader2 } from "lucide-react";
 import Link from "next/link";
+import { SyncStatusPanel } from "@/components/SyncStatusPanel";
+
+// Phase 7.2 — mirrors backend CERTIFICATE_ELIGIBLE_STATUSES in reports.py;
+// a certificate can only be issued once a claim is actually approved.
+const CERTIFICATE_ELIGIBLE_STATUSES = new Set(["verified", "auto_approved"]);
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 export default function FarmerClaimsPage() {
   const [hasToken, setHasToken] = useState(false);
@@ -32,6 +48,8 @@ export default function FarmerClaimsPage() {
       </header>
 
       <div className="flex-1 p-6 flex flex-col gap-4 overflow-y-auto">
+        <SyncStatusPanel />
+
         {isLoading ? (
           <div className="flex flex-col items-center justify-center flex-1 space-y-4">
             <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
@@ -44,9 +62,32 @@ export default function FarmerClaimsPage() {
             <p className="text-red-400 text-sm mt-2">{(error as any)?.message || "Authentication or network error"}</p>
           </div>
         ) : claims && claims.length > 0 ? (
-          claims.map((claim) => (
-            <ClaimCard key={claim.id} claim={claim} />
-          ))
+          <>
+            {(() => {
+              const drafts = claims.filter((c) => c.status === "pending_farmer_confirmation");
+              const rest = claims.filter((c) => c.status !== "pending_farmer_confirmation");
+              return (
+                <>
+                  {drafts.length > 0 && (
+                    <section className="mb-2">
+                      <h2 className="text-sm font-semibold text-amber-400 flex items-center gap-1.5 mb-3">
+                        <CloudRain size={14} />
+                        Pending Confirmation ({drafts.length})
+                      </h2>
+                      <div className="flex flex-col gap-3">
+                        {drafts.map((claim) => (
+                          <DraftClaimCard key={claim.id} claim={claim} />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {rest.map((claim) => (
+                    <ClaimCard key={claim.id} claim={claim} />
+                  ))}
+                </>
+              );
+            })()}
+          </>
         ) : (
           <div className="flex flex-col items-center justify-center flex-1 text-center">
             <AlertCircle className="text-zinc-600 mb-4" size={48} />
@@ -59,8 +100,37 @@ export default function FarmerClaimsPage() {
   );
 }
 
+function DraftClaimCard({ claim }: { claim: LossReportOut }) {
+  // Points to the real submission wizard at /farmer (frontend/src/app/farmer/page.tsx),
+  // not /farmer/submit — that route never existed. draft_id is read there via
+  // useSearchParams and threaded through both the online and offline submit paths.
+  return (
+    <Link
+      href={`/farmer?draft_id=${claim.id}`}
+      className="bg-amber-500/5 border border-amber-500/30 rounded-xl p-4 flex justify-between items-center hover:bg-amber-500/10 transition-colors"
+    >
+      <div>
+        <h3 className="font-semibold text-white">{claim.crop_type} — possible loss detected</h3>
+        <p className="text-xs text-zinc-400 flex items-center gap-1 mt-1">
+          <Calendar size={12} /> {new Date(claim.incident_time).toLocaleDateString()}
+        </p>
+        <p className="text-xs text-amber-400 mt-1.5">
+          Weather event matched near your farm — add a photo to confirm this claim
+        </p>
+      </div>
+      <ChevronRight className="text-amber-400 shrink-0" size={20} />
+    </Link>
+  );
+}
+
 function ClaimCard({ claim }: { claim: LossReportOut }) {
   const [expanded, setExpanded] = useState(false);
+
+  // Phase 7.2 — Download Certificate
+  const certificateMutation = useMutation({
+    mutationFn: () => apiService.getReportCertificate(claim.id),
+    onSuccess: ({ blob, filename }) => downloadBlob(blob, filename),
+  });
 
   const getStatusDetails = (status: string) => {
     switch (status) {
@@ -81,7 +151,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
 
   return (
     <div className="bg-zinc-900 border border-border rounded-xl overflow-hidden transition-all duration-300">
-      <div 
+      <div
         className="p-4 cursor-pointer hover:bg-zinc-800/50 flex justify-between items-start"
         onClick={() => setExpanded(!expanded)}
       >
@@ -100,7 +170,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
       {expanded && (
         <div className="p-4 border-t border-border/50 bg-zinc-950/50">
           <div className="relative pl-6 space-y-6 before:absolute before:inset-y-0 before:left-[11px] before:w-[2px] before:bg-zinc-800">
-            
+
             {/* Step 1: Submission */}
             <div className="relative">
               <div className="absolute -left-6 top-1 w-6 h-6 rounded-full bg-primary/20 border-2 border-primary flex items-center justify-center">
@@ -119,12 +189,12 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
                 <Cpu size={12} className={claim.ai_assessment ? 'text-primary' : 'text-zinc-600'} />
               </div>
               <div>
-                <p className={`text-sm font-medium ${claim.ai_assessment ? 'text-white' : 'text-zinc-500'}`}>AI Analysis</p>
+                <p className={`text-sm font-medium ${claim.ai_assessment ? 'text-white' : 'text-zinc-500'}`}>Evidence checks</p>
                 {claim.ai_assessment ? (
                   <div className="mt-2 space-y-1">
                     <p className="text-xs text-emerald-400">Analysis Complete</p>
                     <p className="text-xs text-zinc-400">Confidence Score: <span className="text-white">{claim.confidence_score}%</span></p>
-                    <p className="text-xs text-zinc-400">Damage Detected: <span className="text-white">{claim.ai_assessment.damage_percentage}%</span></p>
+                    <p className="text-xs text-zinc-400">Photo quality <span className="text-white">{claim.ai_assessment.quality_score}%</span></p>
                   </div>
                 ) : (
                   <p className="text-xs text-zinc-600 mt-0.5">Pending system analysis...</p>
@@ -147,6 +217,30 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
                   <>
                     <p className={`text-xs mt-1 ${statusColor}`}>{getStatusDetails(claim.status).text}</p>
                     {/* Add remarks if they exist, but we assume they might not for this demo unless specified */}
+                    {CERTIFICATE_ELIGIBLE_STATUSES.has(claim.status) && (
+                      <div className="mt-3">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            certificateMutation.mutate();
+                          }}
+                          disabled={certificateMutation.isPending}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 transition-colors disabled:opacity-50"
+                        >
+                          {certificateMutation.isPending ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Download size={12} />
+                          )}
+                          Download Certificate
+                        </button>
+                        {certificateMutation.isError && (
+                          <p className="text-xs text-red-400 mt-1.5">
+                            {(certificateMutation.error as any)?.response?.data?.detail || "Could not generate certificate."}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </>
                 ) : (
                   <p className="text-xs text-zinc-600 mt-0.5">Awaiting official review</p>
