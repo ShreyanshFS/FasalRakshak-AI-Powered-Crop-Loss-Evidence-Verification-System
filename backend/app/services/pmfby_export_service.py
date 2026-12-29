@@ -100,6 +100,7 @@ async def compile_pmfby_batch(
             selectinload(LossReport.case_history),
         )
         .order_by(LossReport.incident_time.asc(), LossReport.created_at.asc())
+        .with_for_update(of=LossReport)
     )
     reports = [report for report in result.scalars().all() if not _already_exported(report)]
 

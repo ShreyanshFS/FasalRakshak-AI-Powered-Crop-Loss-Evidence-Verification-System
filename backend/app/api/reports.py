@@ -35,6 +35,8 @@ from app.schemas.common import StandardResponse
 from app.schemas.geo import GeoCluster, WeatherSummary
 from app.schemas.report import (
     AIAssessmentOut,
+    BatchExportRequest,
+    BatchExportResponse,
     AnomalyFlagOut,
     LocationOut,
     LossReportOut,
@@ -44,7 +46,6 @@ from app.services.certificate_service import generate_certificate_pdf
 from app.services.exif_service import ExifGeoStatus, check_exif_geotag
 from app.services.export_service import generate_csv_export, generate_xlsx_export
 from app.services.storage_service import generate_presigned_get_url, upload_bytes
-from app.workers.consumer import publish_ai_event
 
 router = APIRouter(prefix="/reports", tags=["Loss Reports"])
 log = logging.getLogger(__name__)
@@ -123,6 +124,9 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
         crop_type=crop.crop_type,
         incident_type=report.incident_type,
         incident_time=report.incident_time,
+        review_remarks=next((entry.remarks for entry in sorted(
+            report.case_history, key=lambda item: item.timestamp, reverse=True
+        ) if entry.changed_by and entry.old_status != entry.new_status), None),
         status=report.status,
         priority=report.priority,
         confidence_score=float(report.confidence_score),
@@ -199,7 +203,7 @@ async def get_geo_summary(
             if anomaly >= 70 and rainfall >= 50:
                 narrative = (
                     f"Matches heavy rainfall event: {rainfall:.1f}mm recorded -- "
-                    "strong weather causality confirmed."
+                    "review against the field evidence."
                 )
             elif anomaly >= 40:
                 narrative = (
@@ -212,7 +216,7 @@ async def get_geo_summary(
                     "flag for manual field inspection."
                 )
         else:
-            narrative = "Weather data pending AI processing for this cluster."
+            narrative = "Weather data unavailable for this cluster."
 
         clusters.append(GeoCluster(
             cluster_id=f"{row['district']}::{row['village']}",
@@ -252,6 +256,7 @@ async def get_loss_reports(
             selectinload(LossReport.ai_assessments),
             selectinload(LossReport.weather_events),
             selectinload(LossReport.anomaly_flags),
+            selectinload(LossReport.case_history),
         )
         .order_by(LossReport.created_at.desc())
     )
@@ -281,6 +286,7 @@ async def get_my_reports(
             selectinload(LossReport.ai_assessments),
             selectinload(LossReport.weather_events),
             selectinload(LossReport.anomaly_flags),
+            selectinload(LossReport.case_history),
         )
         .order_by(LossReport.created_at.desc())
     )
@@ -300,8 +306,9 @@ async def submit_loss_report(
     village: str = Form(..., max_length=100),
     district: str = Form(..., max_length=100),
     state: str = Form(..., max_length=100),
-    lat: float = Form(...),
-    lng: float = Form(...),
+    lat: float = Form(..., ge=-90, le=90),
+    lng: float = Form(..., ge=-180, le=180),
+    submission_id: str | None = Form(None, min_length=1, max_length=100),
     incident_time: str = Form(...),   # ISO-8601 string
     description: str = Form("", max_length=1000),
     file: UploadFile = File(...),
@@ -314,14 +321,14 @@ async def submit_loss_report(
     # NOT trusted alone, see magic-byte check below) -----------------------
     if file.content_type not in {"image/jpeg", "image/jpg", "image/png", "image/webp"}:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail="Evidence file must be JPEG, PNG, or WebP.",
         )
 
     # -- Validate incident_type against canonical whitelist -----------------
     if incident_type not in VALID_INCIDENT_TYPES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail=(
                 f"Invalid incident_type '{incident_type}'. "
                 f"Must be one of: {sorted(VALID_INCIDENT_TYPES)}"
@@ -331,9 +338,21 @@ async def submit_loss_report(
     # -- Validate drone_image content-type up front, if provided ------------
     if drone_image is not None and drone_image.content_type not in VALID_DRONE_CONTENT_TYPES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail="Drone image must be JPEG, PNG, WebP, or TIFF.",
         )
+
+    # Serialize farm creation and retries only for this account.
+    await db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
+    if submission_id:
+        existing = await db.scalar(select(LossReport).where(
+            LossReport.farmer_id == current_user.id, LossReport.submission_id == submission_id
+        ))
+        if existing:
+            return StandardResponse(status="success", data=ReportSubmitResponse(
+                id=existing.id, confidence_score=float(existing.confidence_score),
+                status=existing.status, priority=existing.priority,
+            ))
 
     # -- Resolve or create Farm for this farmer ------------------------------
     farm_result = await db.execute(
@@ -378,6 +397,7 @@ async def submit_loss_report(
 
     # -- Create LossReport record -----------------------------------------------
     loss_report = LossReport(
+        submission_id=submission_id,
         farmer_id=current_user.id,
         farm_id=farm.id,
         crop_id=crop.id,
@@ -405,7 +425,7 @@ async def submit_loss_report(
         total += len(chunk)
         if total > max_size:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=413,
                 detail=f"Evidence file exceeds the {max_size // (1024 * 1024)} MB limit.",
             )
         chunks.append(chunk)
@@ -413,7 +433,7 @@ async def submit_loss_report(
 
     if not image_bytes:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail="Evidence file is empty.",
         )
 
@@ -422,10 +442,14 @@ async def submit_loss_report(
     # not just something labelled image/jpeg.
     try:
         probe = Image.open(io.BytesIO(image_bytes))
+        if probe.format not in {"JPEG", "PNG", "WEBP"}:
+            raise ValueError("Unsupported photo format")
         probe.verify()
-    except (UnidentifiedImageError, OSError):
+        with Image.open(io.BytesIO(image_bytes)) as decoded:
+            decoded.load()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail="Evidence file is not a valid image.",
         )
 
@@ -475,7 +499,6 @@ async def submit_loss_report(
     # ExifGeoStatus.MATCH: GPS verified — no flag required.
 
     object_name = f"evidence/{loss_report.id}/{uuid.uuid4().hex}.jpg"
-    upload_bytes(object_name, image_bytes, content_type=file.content_type or "image/jpeg")
 
     # -- Upload optional drone/multispectral image to MinIO (Phase 9) -----------
     # Same bounded-read + magic-byte pattern as the ground photo above. Kept
@@ -494,7 +517,7 @@ async def submit_loss_report(
             drone_total += len(chunk)
             if drone_total > max_size:
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=413,
                     detail=f"Drone image exceeds the {max_size // (1024 * 1024)} MB limit.",
                 )
             drone_chunks.append(chunk)
@@ -504,9 +527,9 @@ async def submit_loss_report(
             try:
                 drone_probe = Image.open(io.BytesIO(drone_bytes))
                 drone_probe.verify()
-            except (UnidentifiedImageError, OSError):
+            except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=422,
                     detail="Drone image is not a valid image.",
                 )
             drone_ext = (drone_image.content_type or "image/jpeg").split("/")[-1]
@@ -517,21 +540,17 @@ async def submit_loss_report(
                 content_type=drone_image.content_type or "image/jpeg",
             )
 
+    upload_bytes(object_name, image_bytes, content_type=Image.MIME[probe.format])
+    # The worker republishes this payload until evidence and checks commit together.
+    loss_report.pending_evidence = {
+        "object_name": object_name, "lat": lat, "lon": lng, "drone_object_name": drone_object_name,
+    }
+    loss_report.next_dispatch = datetime.now(UTC)
     await db.commit()
-
-    # -- Publish event to Redis Stream -> triggers AI pipeline -------------------
-    await publish_ai_event(
-        redis_url=settings.redis_url,
-        loss_report_id=str(loss_report.id),
-        object_name=object_name,
-        lat=lat,
-        lon=lng,
-        drone_object_name=drone_object_name,
-    )
 
     return StandardResponse(
         status="success",
-        message="Loss report submitted. AI verification is in progress.",
+        message="Loss report submitted. Evidence checks are queued.",
         data=ReportSubmitResponse(
             id=loss_report.id,
             confidence_score=0.00,
@@ -556,10 +575,14 @@ async def update_report_status(
             detail=f"Invalid status. Must be one of: {VALID_STATUSES}",
         )
 
-    report = await db.get(LossReport, report_id)
+    report = await db.get(LossReport, report_id, with_for_update=True)
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
 
+    if report.pending_evidence:
+        raise HTTPException(status_code=409, detail="Evidence checks are still pending.")
+    if new_status in {"rejected", "more_info_required"} and not (remarks or "").strip():
+        raise HTTPException(status_code=422, detail="Explain the decision to the farmer.")
     old_status = report.status
     report.status = new_status
 
@@ -677,7 +700,7 @@ async def export_reports(
             query = query.where(LossReport.incident_time >= datetime.fromisoformat(from_date))
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="from_date must be an ISO date (YYYY-MM-DD).",
             )
     if to_date:
@@ -685,7 +708,7 @@ async def export_reports(
             query = query.where(LossReport.incident_time <= datetime.fromisoformat(to_date))
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail="to_date must be an ISO date (YYYY-MM-DD).",
             )
 
@@ -709,3 +732,19 @@ async def export_reports(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/batch-export", response_model=StandardResponse[BatchExportResponse])
+async def export_verified_batch(
+    body: BatchExportRequest,
+    admin: User = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.pmfby_export_service import compile_pmfby_batch
+
+    if body.date_range.end < body.date_range.start:
+        raise HTTPException(status_code=422, detail="End date must follow the start date.")
+    batch = await compile_pmfby_batch(
+        db, state=body.state, district=body.district, date_range=body.date_range, exported_by=admin,
+    )
+    return StandardResponse(status="success", data=batch)

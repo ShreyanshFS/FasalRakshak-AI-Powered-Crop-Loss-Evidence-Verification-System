@@ -23,6 +23,7 @@ class AIAssessmentOut(BaseModel):
 
 
 class LossReportOut(BaseModel):
+    review_remarks: str | None = None
     id: uuid.UUID
     farmer_name: str
     farmer_phone: str
