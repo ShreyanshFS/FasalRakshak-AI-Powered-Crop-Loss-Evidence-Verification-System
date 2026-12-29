@@ -37,6 +37,19 @@ class Settings(BaseSettings):
 
     # Open-Meteo
     open_meteo_base_url: str = "https://archive-api.open-meteo.com/v1/archive"
+    # NEW — Phase 6 Task 1: current/forecast endpoint for proactive polling
+    # (open_meteo_base_url above stays as-is — it's the historical archive API
+    # used by weather_service.py for post-hoc correlation on filed claims).
+    open_meteo_forecast_url: str = "https://api.open-meteo.com/v1/forecast"
+
+    # NEW — Phase 6 Task 1: proactive weather monitoring background job
+    weather_poll_interval_seconds: int = 3600  # poll every hour
+    weather_grid_size_degrees: float = 0.5  # ~55km grid cells used to cluster farms into "regions"
+    weather_event_radius_km: float = 35.0  # Task 2: farms within this radius of an event are matched
+    weather_severe_rainfall_mm: float = 50.0  # daily/current rainfall that triggers a flood signal
+    weather_severe_wind_kmh: float = 60.0  # triggers a windstorm/cyclone signal
+    weather_severe_heat_c: float = 42.0  # triggers a heat/drought-risk signal
+    weather_severe_frost_c: float = 2.0  # triggers a frost/cold-snap signal
 
     # Phase 5.3 — brute-force protection
     login_fail_limit: int = 5
@@ -58,12 +71,37 @@ class Settings(BaseSettings):
     # 5.4.3 — upload hardening
     max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB cap on evidence images
 
+    # Phase H — EXIF geotag verification
+    # Maximum great-circle distance (km) between the EXIF GPS fix and the
+    # farmer-reported farm location before a location_mismatch flag is raised.
+    # 5 km is generous enough to account for GPS drift in rural areas while
+    # still catching photos taken in a completely different district.
+    exif_geotag_tolerance_km: float = 5.0
+
     # AI / CV thresholds
     blur_threshold: float = 80.0
     phash_hamming_threshold: int = 4
     cv_model_name: str = "mobilenet_v3_small"
     cv_num_classes: int = 9
     cv_model_version: str = "v1.0.0-pretrained"
+
+    # Phase D — Pradhan SMS dispatch via AWS SNS.
+    # Credentials are NOT stored here — boto3 picks them up from the
+    # standard chain (env vars / IAM role / ~/.aws/credentials). This only
+    # holds non-secret config.
+    aws_region: str = "ap-south-1"
+    # Optional branded sender ID — only honoured by SNS in regions that
+    # support alphanumeric sender IDs (India does). Falls back to a
+    # carrier-assigned number if unset or unsupported.
+    sns_sms_sender_id: str | None = "FASALRK"
+    # Safety switch for local/demo runs — set False to log intended sends
+    # instead of actually calling SNS (avoids burning real SMS credits
+    # during development or a live demo).
+    notification_dispatch_enabled: bool = False
+    notification_dispatch_poll_interval_seconds: int = 300  # 5 min
+    # Default country calling code prepended to phone numbers stored
+    # without a leading '+' — SNS requires E.164 format.
+    default_country_calling_code: str = "+91"
 
 
 settings = Settings()

@@ -21,7 +21,9 @@ from app.models import (  # noqa: F401
     loss_report,
     refresh_token,  # NEW — Phase 5.1
     user,
+    village_contact,  # NEW — Phase 7.1
     weather_event,
+    pradhan_notification,  # NEW — Phase 7.4
 )
 
 

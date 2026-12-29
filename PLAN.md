@@ -12,9 +12,11 @@ After approval, inspect Git status and divergence first. The audit found extensi
 
 Work in the order below, one task at a time. Implement, run, test, review the staged diff, commit, then tick the task and record the commit and verification outcome. Explain each change and its purpose in interview-friendly terms. Investigate failures and report any blocked or automatically skipped tests. A blocked check stays open. Ask before any installation, deletion, push, paid service, stack change, rewrite or large dependency. The owner deploys. Preserve working features.
 
+Baseline 11c13cc on feature/mvp-readiness from 23d69b0. Original counts reproduced. Python 3.14.6 and Node 24.14.0.
+
 ## P0 · Days 1–4 · Safe startup and access
 
-- [ ] **01. Establish the baseline.** Check status, branch and dependency versions. Reproduce pytest, TypeScript and lint results. Verify the branch contains the existing work and record any change from 6 passed, 2 skipped, 1 collection error, 2 type errors and 14 lint errors with 5 warnings.
+- [x] **01. Establish the baseline.** Check status, branch and dependency versions. Reproduce pytest, TypeScript and lint results. Verify the branch contains the existing work and record any change from 6 passed, 2 skipped, 1 collection error, 2 type errors and 14 lint errors with 5 warnings.
 - [ ] **02. Prevent unintended side effects.** Default SMS and demo seeding to off. Isolate the destructive spatial schema script from normal test runs. Verify a clean startup creates no demo accounts, sends no SMS and leaves existing data intact.
 - [ ] **03. Secure configuration.** Replace embedded service passwords with environment settings, require a private signing key and restrict exposed service ports. Verify startup rejects missing required secrets, local services remain reachable and no secret values enter Git or logs.
 - [ ] **04. Restore the test environment.** Locate Docker and Compose, reconcile Python dependency lists and declare the missing fakeredis test dependency. Request installation approval where needed. Verify Docker Compose configuration, pip check and all eight rate-limiter tests.
