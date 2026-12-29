@@ -82,6 +82,7 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
         math.sin(dphi / 2) ** 2
         + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
     )
+    a = min(1.0, max(0.0, a))
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
@@ -128,6 +129,10 @@ def _extract_gps(image_bytes: bytes) -> tuple[float, float] | None:
     # Let conversion errors (malformed DMS rationals) propagate to the caller
     lat = _dms_to_decimal(lat_dms, lat_ref)
     lng = _dms_to_decimal(lng_dms, lng_ref)
+    if lat_ref not in ("N", "S") or lng_ref not in ("E", "W"):
+        raise ValueError("Invalid GPS hemisphere")
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise ValueError("GPS coordinate out of range")
     return lat, lng
 
 

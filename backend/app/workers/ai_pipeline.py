@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from geoalchemy2.shape import from_shape
 from minio import Minio
 from shapely.geometry import Point
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -195,7 +196,11 @@ async def run_ai_pipeline(
         db.add(flag)
 
     # -- Review priority ----------------------------------------------------
-    has_critical = any(f.severity == "critical" for f in flags)
+    has_critical = any(f.severity == "critical" for f in flags) or bool(await db.scalar(
+        select(AnomalyFlag.id).where(
+            AnomalyFlag.loss_report_id == loss_report.id, AnomalyFlag.severity == "critical"
+        ).limit(1)
+    ))
     loss_report.confidence_score = score.composite_score
     if ndvi_score is not None:
         # NUMERIC(5,4) column -- stores the raw NDVI-range reading (-1..1),
