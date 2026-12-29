@@ -354,7 +354,7 @@ function ClaimForm() {
                 className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-zinc-700 hover:border-primary/50 transition-colors text-sm text-zinc-400 hover:text-zinc-200"
               >
                 <Satellite size={16} />
-                {t("Add drone / multispectral photo (optional)", "ड्रोन फ़ोटो जोड़ें (वैकल्पिक)")}
+                {t("Add RGB drone photo (optional)", "ड्रोन फ़ोटो जोड़ें (वैकल्पिक)")}
               </button>
             ) : (
               <div className="relative h-40 rounded-xl overflow-hidden border border-border group">

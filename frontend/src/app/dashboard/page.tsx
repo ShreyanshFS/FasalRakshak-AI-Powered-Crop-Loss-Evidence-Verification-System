@@ -293,6 +293,10 @@ export default function OfficialDashboard() {
                     <div className="space-y-4">
                       <p className="text-xs text-zinc-300">{t("Damage assessment requires official review.", "नुकसान का आकलन अधिकारी करेंगे।")}</p>
                       <div className="flex justify-between text-xs">
+                        <span>{t("RGB VARI (proxy)", "आरजीबी VARI (अनुमान)")}</span>
+                        <span>{selectedReport.ai_assessment.rgb_vari?.toFixed(4) ?? t("Unavailable", "उपलब्ध नहीं")}</span>
+                      </div>
+                      <div className="flex justify-between text-xs">
                         <span className="flex gap-1"><CloudRain size={12}/> {t("Weather match", "मौसम का मिलान")}</span>
                         <span>{selectedReport.ai_assessment.weather_correlation == null
                           ? t("Unavailable", "उपलब्ध नहीं") : selectedReport.ai_assessment.weather_correlation + "%"}</span>

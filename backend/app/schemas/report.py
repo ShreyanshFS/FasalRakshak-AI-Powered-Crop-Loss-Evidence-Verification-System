@@ -19,6 +19,7 @@ class AnomalyFlagOut(BaseModel):
 class AIAssessmentOut(BaseModel):
     quality_score: float
     weather_correlation: float | None
+    rgb_vari: float | None = None
     anomaly_flags: list[AnomalyFlagOut] = []
 
 
@@ -85,6 +86,7 @@ class BatchExportClaim(BaseModel):
     confidence_score: float
     damage_percentage: float | None = None
     weather_correlation: float | None = None
+    rgb_vari: float | None = None
     evidence_reference: str | None = None
     pradhan_contact: BatchExportPradhanContact | None = None
 

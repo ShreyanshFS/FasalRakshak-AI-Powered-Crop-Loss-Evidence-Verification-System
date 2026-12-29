@@ -40,7 +40,9 @@ def _already_exported(report: LossReport) -> bool:
 def _latest_weather_correlation(report: LossReport) -> float | None:
     if not report.weather_events:
         return None
-    anomaly_score = report.weather_events[-1].anomaly_score
+    latest = max((w for w in report.weather_events if w.anomaly_score is not None),
+                 key=lambda w: w.created_at, default=None)
+    anomaly_score = latest.anomaly_score if latest else None
     return float(anomaly_score) if anomaly_score is not None else None
 
 
@@ -117,6 +119,7 @@ async def compile_pmfby_batch(
             incident_time=report.incident_time,
             status=report.status,
             confidence_score=float(report.confidence_score),
+            rgb_vari=report.rgb_vari,
             damage_percentage=None,
             weather_correlation=_latest_weather_correlation(report),
             evidence_reference=_evidence_reference(report),

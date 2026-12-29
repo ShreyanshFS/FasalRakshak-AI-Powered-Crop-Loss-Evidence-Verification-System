@@ -203,14 +203,9 @@ async def run_ai_pipeline(
         ).limit(1)
     ))
     loss_report.confidence_score = score.composite_score
-    if ndvi_score is not None:
-        # NUMERIC(5,4) column -- stores the raw NDVI-range reading (-1..1),
-        # not the 0-100 ndvi_damage_score. ndvi_is_proxy itself isn't
-        # persisted here since LossReport has no column for it yet (per
-        # dev_plan.md, only drone_image_url/ndvi_score exist) -- flagging
-        # this so the proxy-vs-real distinction isn't silently lost if
-        # this ever needs to be surfaced to officials later.
-        loss_report.ndvi_score = round(ndvi_score, 4)
+    if drone_object_name:
+        loss_report.drone_image_url = drone_object_name
+        loss_report.rgb_vari = round(ndvi_score, 4) if ndvi_score is not None else None
     loss_report.priority = scoring_service.derive_priority(score.composite_score, has_critical)
 
     await db.refresh(loss_report, attribute_names=["status"], with_for_update=True)

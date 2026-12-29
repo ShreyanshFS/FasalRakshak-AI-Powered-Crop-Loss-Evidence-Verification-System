@@ -17,6 +17,7 @@ export interface AnomalyFlagOut {
 export interface AIAssessmentOut {
   quality_score: number;
   weather_correlation: number | null;
+  rgb_vari: number | null;
   anomaly_flags: AnomalyFlagOut[];
 }
 
@@ -98,6 +99,7 @@ export interface BatchExportClaim {
   confidence_score: number;
   damage_percentage: number | null;
   weather_correlation: number | null;
+  rgb_vari: number | null;
   evidence_reference: string | null;
   pradhan_contact: BatchExportPradhanContact | null;
 }

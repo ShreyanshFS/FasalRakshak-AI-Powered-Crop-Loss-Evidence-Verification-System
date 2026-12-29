@@ -53,7 +53,10 @@ def compute_rgb_vari(image_bytes: bytes) -> float:
     """
     from PIL import Image
 
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    image = Image.open(io.BytesIO(image_bytes))
+    if image.mode != "RGB" or getattr(image, "n_frames", 1) != 1:
+        raise ValueError("VARI requires a single RGB image.")
+
 
     # Downsample for speed — a coarse grid is plenty for a scene-level
     # vegetation-greenness estimate; no need to touch every pixel of a
@@ -75,10 +78,7 @@ def compute_rgb_vari(image_bytes: bytes) -> float:
         count += 1
 
     if count == 0:
-        # Every pixel was degenerate (e.g. a flat/blank image) — treat as
-        # neutral rather than raising, since this is a soft signal, not a
-        # required field.
-        return 0.0
+        raise ValueError("No valid RGB vegetation readings.")
 
     mean_vari = total / count
     return max(-1.0, min(1.0, mean_vari))

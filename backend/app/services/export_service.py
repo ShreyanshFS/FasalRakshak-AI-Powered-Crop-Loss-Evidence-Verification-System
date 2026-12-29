@@ -19,7 +19,7 @@ CERTIFICATE_ELIGIBLE_STATUSES = {"verified"}
 _COLUMNS = [
     "Report ID", "Farmer Name", "Farmer Phone", "Village", "District", "State",
     "Crop", "Incident Type", "Incident Date", "Status", "Priority",
-    "Confidence Score", "Certificate Eligible",
+    "Confidence Score", "RGB VARI (proxy)", "Certificate Eligible",
 ]
 
 
@@ -37,6 +37,7 @@ def _row_for(report: LossReport) -> list:
         report.status,
         report.priority,
         float(report.confidence_score) if report.confidence_score is not None else "",
+        float(report.rgb_vari) if report.rgb_vari is not None else "",
         "Yes" if report.status in CERTIFICATE_ELIGIBLE_STATUSES else "No",
     ]
     # Keep user-entered spreadsheet values literal in both Excel and CSV readers.

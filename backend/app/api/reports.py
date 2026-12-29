@@ -99,6 +99,7 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
         quality_score = float(report.evidence[0].quality_score)
         ai_out = AIAssessmentOut(
             quality_score=quality_score,
+            rgb_vari=report.rgb_vari,
             weather_correlation=float(latest_weather.anomaly_score) if latest_weather and latest_weather.anomaly_score is not None else None,
             anomaly_flags=flags_out,
         )

@@ -46,6 +46,7 @@ class LossReport(Base):
     # absent vegetation) — see scoring_service.py for how it's converted
     # into a 0-100 confidence contribution.
     drone_image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    rgb_vari: Mapped[float | None] = mapped_column(Numeric(5, 4), nullable=True)
     ndvi_score: Mapped[float | None] = mapped_column(Numeric(5, 4), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(

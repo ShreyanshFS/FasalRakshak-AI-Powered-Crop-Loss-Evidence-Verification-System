@@ -1,5 +1,11 @@
 """Confirm a real Open-Meteo Ludhiana event on an empty local test database."""
+import csv
 import json
+from openpyxl import load_workbook
+from io import StringIO
+from io import BytesIO
+from PIL import Image
+from app.services.scoring_service import compute_rgb_vari
 from datetime import datetime
 from geoalchemy2.shape import from_shape
 from shapely.geometry import Point
@@ -37,6 +43,17 @@ async def check(path: Path):
     assert signal and signal.event_type.startswith("Heavy Rainfall")
     incident = datetime.fromisoformat(daily["time"][i] + "T12:00:00+05:30")
     photo = _get_client().get_object(settings.minio_bucket_name, "evidence/demo-0.jpg").read()
+    # Exercise RGB processing with a permitted ordinary photo, without claiming drone provenance.
+    rgb = _get_client().get_object(settings.minio_bucket_name, "evidence/demo-1.jpg").read()
+    expected = round(compute_rgb_vari(rgb), 4)
+    mono = BytesIO()
+    Image.open(BytesIO(rgb)).convert("L").save(mono, "PNG")
+    try:
+        compute_rgb_vari(mono.getvalue())
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("A single band is insufficient for VARI")
     async with app.router.lifespan_context(app), AsyncClient(
         transport=ASGITransport(app=app), base_url="http://testserver"
     ) as client:
@@ -52,7 +69,8 @@ async def check(path: Path):
 
         async def submit(who):
             return await client.post("/api/reports/submit", headers=_auth(who), data=data,
-                                     files={"file": ("evidence.jpg", photo, "image/jpeg")})
+                                     files={"file": ("evidence.jpg", photo, "image/jpeg"),
+                                            "drone_image": ("rgb.jpg", rgb, "image/jpeg")})
 
         async def reviewer(path=""):
             response = await client.get("/api/reports" + path, headers=_auth(official))
@@ -82,7 +100,23 @@ async def check(path: Path):
             assert result.status_code == 201 and result.json()["data"]["id"] == draft_id
         data.update(submission_id=uuid.uuid4().hex)
         assert (await submit(farmer)).status_code == 409
-        await _wait_for_ai_processing(client, official, draft_id)
+        reviewed = await _wait_for_ai_processing(client, official, draft_id)
+        assert reviewed["ai_assessment"]["rgb_vari"] == expected
+        async with AsyncSessionLocal() as db:
+            submitted = await db.get(LossReport, uuid.UUID(draft_id))
+            assert submitted.ndvi_score is None and submitted.drone_image_url
+        for fmt in ("csv", "xlsx"):
+            export = await client.get("/api/reports/export", headers=_auth(official),
+                                      params={"format": fmt, "status": "under_review"})
+            assert export.status_code == 200
+            if fmt == "csv":
+                rows = list(csv.reader(StringIO(export.content.decode("utf-8-sig"))))
+            else:
+                rows = list(load_workbook(BytesIO(export.content)).active.values)
+            column = rows[0].index("RGB VARI (proxy)")
+            assert float(next(r[column] for r in rows if r[0] == draft_id)) == expected
+        print("Both exports matched the reviewer estimate")
+        print("RGB estimate, unavailable NDVI and missing channel checks passed")
         assert len(await reviewer()) == 2
         assert (await reviewer("/geo-summary"))[0]["report_count"] == 2
         print("Passed weather draft creation, privacy, confirmation, retries and GIS counts")
