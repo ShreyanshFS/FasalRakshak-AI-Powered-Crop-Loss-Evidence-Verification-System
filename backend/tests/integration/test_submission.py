@@ -31,6 +31,9 @@ async def test_retry_and_certificate(client, db_session):
         return await client.post("/api/reports/submit", headers=farmer, data=data,
             files={"file": ("field.jpg", content, "image/jpeg")})
 
+    data["description"] = "x" * 2000
+    assert (await submit(images[-1][1])).status_code == 422
+    data.pop("description")
     assert (await submit(b"invalid")).status_code == 422
     assert (await submit(bytes(settings.max_upload_size_bytes + 1))).status_code == 413
     assert not await db_session.scalar(select(LossReport).filter_by(submission_id=data["submission_id"]))
@@ -90,3 +93,18 @@ async def test_health_and_cors(client):
             "Origin": origin, "Access-Control-Request-Method": "GET",
         })
         assert result.status_code == expected
+
+
+async def test_login_lockout_is_scoped_to_one_identifier(client):
+    assert settings.app_env == "test"
+
+    async def request(phone):
+        return await client.post("/api/auth/login", json={"phone": phone, "password": uuid.uuid4().hex})
+
+    identifier = uuid.uuid4().hex[:16]
+    for _ in range(settings.login_fail_limit):
+        assert (await request(identifier)).status_code == 401
+    locked = await request(identifier)
+    assert locked.status_code == 429
+    assert int(locked.headers["retry-after"]) > 0
+    assert (await request(uuid.uuid4().hex[:16])).status_code == 401
