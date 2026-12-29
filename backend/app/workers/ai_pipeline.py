@@ -2,7 +2,7 @@
 import httpx
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 from geoalchemy2.shape import from_shape
 from minio import Minio
@@ -124,7 +124,7 @@ async def run_ai_pipeline(
     db.add(evidence)
 
     # -- 6. Fetch weather data ---------------------------------------------------
-    incident_date = loss_report.incident_time.date()
+    incident_date = loss_report.incident_time.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
     try:
         weather = await weather_service.fetch_weather_correlation(
             lat=lat,

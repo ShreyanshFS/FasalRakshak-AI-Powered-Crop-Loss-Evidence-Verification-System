@@ -24,7 +24,7 @@ _COLUMNS = [
 
 
 def _row_for(report: LossReport) -> list:
-    return [
+    row = [
         str(report.id),
         report.farmer.name if report.farmer else "",
         report.farmer.phone if report.farmer else "",
@@ -38,6 +38,11 @@ def _row_for(report: LossReport) -> list:
         report.priority,
         float(report.confidence_score) if report.confidence_score is not None else "",
         "Yes" if report.status in CERTIFICATE_ELIGIBLE_STATUSES else "No",
+    ]
+    # Keep user-entered spreadsheet values literal in both Excel and CSV readers.
+    return [
+        "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@"))
+        else value for value in row
     ]
 
 

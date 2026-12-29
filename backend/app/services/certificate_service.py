@@ -90,7 +90,7 @@ def generate_certificate_pdf(
         [
             ["Name:", farmer.name, "Phone:", farmer.phone],
             ["Village:", farm.village, "District:", farm.district],
-            ["State:", farm.state, "Farm Area:", f"{float(farm.area_acres):.2f} acres"],
+            ["State:", farm.state, "Farm Area:", f"{farm.area_acres:.2f} acres" if farm.area_acres is not None else "Not provided"],
         ],
         colWidths=[30 * mm, 55 * mm, 30 * mm, 55 * mm],
     )

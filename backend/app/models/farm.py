@@ -19,7 +19,7 @@ class Farm(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     farm_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    area_acres: Mapped[float] = mapped_column(Numeric(6, 2), nullable=False)
+    area_acres: Mapped[float | None] = mapped_column(Numeric(6, 2), nullable=True)
     village: Mapped[str] = mapped_column(String(100), nullable=False)
     district: Mapped[str] = mapped_column(String(100), nullable=False)
     state: Mapped[str] = mapped_column(String(100), nullable=False)

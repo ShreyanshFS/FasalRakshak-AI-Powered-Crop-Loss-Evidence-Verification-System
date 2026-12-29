@@ -36,6 +36,9 @@ async def test_retry_and_certificate(client, db_session):
     assert not await db_session.scalar(select(LossReport).filter_by(submission_id=data["submission_id"]))
     first, second = await asyncio.gather(submit(images[-1][1]), submit(images[-1][1]))
     assert first.status_code == second.status_code == 201
+    from app.models.farm import Farm
+    submitted = await db_session.scalar(select(LossReport).filter_by(submission_id=data["submission_id"]))
+    assert (await db_session.get(Farm, submitted.farm_id)).area_acres is None
     rid = first.json()["data"]["id"]
     assert second.json()["data"]["id"] == rid
     report = await _wait_for_ai_processing(client, official["Authorization"].split()[1], rid)

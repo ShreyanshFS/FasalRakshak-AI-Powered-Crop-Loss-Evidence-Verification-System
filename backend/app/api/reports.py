@@ -367,7 +367,7 @@ async def submit_loss_report(
         farm = Farm(
             farmer_id=current_user.id,
             farm_name=f"{village} Farm",
-            area_acres=1.0,
+            area_acres=None,
             village=village,
             district=district,
             state=state,
