@@ -1,0 +1,79 @@
+# FasalRakshak delivery plan
+
+**Awaiting approval · 29 December 2026 · ₹0 initial budget**
+
+Target a working MVP by **12 January 2027**, assuming prompt approval and access to local infrastructure. Use the same workflow for interview demonstrations and a supervised pilot. Training a new classifier is outside the two-week critical path. A real pilot has additional safeguards below.
+
+**Demo acceptance test.** An administrator provisions an official. A farmer signs in, captures a photo with location, submits offline and reconnects. Exactly one report appears in the farmer's history and on the official's map. The official sees evidence checks, records a decision and explains it. The farmer downloads a certificate for an approved claim. Repeat online and test rejection. Use permitted real photos and accurate observations. Show unavailable checks explicitly.
+
+## Working agreement
+
+After approval, inspect Git status and divergence first. The audit found extensive uncommitted work on main, one commit behind the local origin/main reference. Create a new branch from the current checkout without pulling, resetting or discarding changes. Review overlapping edits before staging individual hunks. Keep secrets, caches and unrelated work out of commits.
+
+Work in the order below, one task at a time. Implement, run, test, review the staged diff, commit, then tick the task and record the commit and verification outcome. Explain each change and its purpose in interview-friendly terms. Investigate failures and report any blocked or automatically skipped tests. A blocked check stays open. Ask before any installation, deletion, push, paid service, stack change, rewrite or large dependency. The owner deploys. Preserve working features.
+
+## P0 · Days 1–4 · Safe startup and access
+
+- [ ] **01. Establish the baseline.** Check status, branch and dependency versions. Reproduce pytest, TypeScript and lint results. Verify the branch contains the existing work and record any change from 6 passed, 2 skipped, 1 collection error, 2 type errors and 14 lint errors with 5 warnings.
+- [ ] **02. Prevent unintended side effects.** Default SMS and demo seeding to off. Isolate the destructive spatial schema script from normal test runs. Verify a clean startup creates no demo accounts, sends no SMS and leaves existing data intact.
+- [ ] **03. Secure configuration.** Replace embedded service passwords with environment settings, require a private signing key and restrict exposed service ports. Verify startup rejects missing required secrets, local services remain reachable and no secret values enter Git or logs.
+- [ ] **04. Restore the test environment.** Locate Docker and Compose, reconcile Python dependency lists and declare the missing fakeredis test dependency. Request installation approval where needed. Verify Docker Compose configuration, pip check and all eight rate-limiter tests.
+- [ ] **05. Verify schema creation.** Start isolated PostgreSQL, Redis and MinIO instances with separate test storage. Reconcile Alembic and startup table creation. Verify PostGIS and vector, upgrade a fresh database to head twice, then check a representative existing schema on a backup copy.
+- [ ] **06. Separate health and readiness.** Keep liveness available when Redis fails and preserve rate limits on protected routes. Verify liveness returns 200, readiness reports unavailable dependencies and recovers when all three services return.
+- [ ] **07. Fix sign-in.** Correct both three-argument login calls, remove public official registration and restrict redirects to valid local destinations. Verify TypeScript passes, correct credentials work, wrong credentials fail and public sign-up creates only farmers.
+- [ ] **08. Verify roles.** Update integration tests to provision officials through an administrator. Verify a farmer cannot review reports, an official cannot provision admins and an admin can create an official.
+- [ ] **09. Complete session handling.** Connect refresh and logout, handle expired sessions and validate registration inputs. Verify renewal, revocation, failed refresh and account switching without losing unsent claims.
+- [ ] **10. Require human decisions.** Exclude the random classifier from processing, scores, explanations and certificates. Disable automatic claim decisions. Verify processing needs no model download and only an authorized reviewer can approve or reject, even at extreme scores.
+
+## P1 · Days 5–10 · Complete the claim workflow
+
+- [ ] **11. Verify uploads.** Exercise the production endpoint with authorized photos, invalid files, oversize uploads, missing GPS and EXIF discrepancies. Verify valid evidence is private, invalid input creates no claim and location discrepancies are visible to reviewers.
+- [ ] **12. Make retries safe.** Persist a per-farmer submission ID across online and offline retries. Verify a timeout followed by replay creates one claim and one evidence record, including concurrent requests.
+- [ ] **13. Recover interrupted processing.** Make committed reports recoverable when Redis publication fails. Verify a worker restart and repeated delivery produce one completed assessment without losing the report.
+- [ ] **14. Protect shared devices.** Scope queued photos and claims to their owner. Keep private API responses and evidence out of shared service-worker caches. Isolate legacy records with unknown ownership. Verify a second account cannot view or upload the first account's evidence offline or online.
+- [ ] **15. Verify offline recovery.** Show pending, failed and retry states. Capture offline, reload, reconnect and test an expired login. Verify successful sync after the owner signs back in and a single history entry.
+- [ ] **16. Explain evidence checks.** Show blur, duplicate, EXIF and actual weather results separately. Verify repeat-image detection, weather date and location matching, and an explicit unavailable state during an outage.
+- [ ] **17. Complete official review.** Verify the list, GIS clusters, evidence links, remarks and status history against stored reports. Confirm rejected claims show the reason and unauthorized status changes fail.
+- [ ] **18. Verify certificates.** Check PDF contents against the approved report. Confirm another farmer and an unapproved claim cannot obtain a certificate. Clearly identify the issuer and avoid implying insurer authorization.
+- [ ] **19. Align exports.** Reconcile the dashboard batch request with backend report export, preserving their distinct formats and permissions. Verify authorized filters and row counts, deny unauthorized access and label unsupported handoffs clearly.
+- [ ] **20. Refine the existing green mobile interface.** Cover English and Hindi for the core journey, including errors and sync messages. Verify at 360 px and desktop widths, with keyboard navigation and denied camera or location permissions.
+
+## P1 · Days 11–14 · Release checks and handoff
+
+- [ ] **21. Configure deployment URLs.** Use a shared API base for the client and both upload paths. Configure allowed origins and public signed evidence URLs. Verify a non-local HTTPS origin works, unknown origins fail and browser requests contain no hardcoded localhost destination.
+- [ ] **22. Resolve lint and build failures.** Run npm run lint, TypeScript with no emit and npm run build from frontend. Verify a fresh production start serves login, registration, farmer history and dashboard routes.
+- [ ] **23. Run regression checks.** Run the complete configured pytest suite with services available, review standalone scripts before isolated execution, and exercise the demo acceptance test on mobile and desktop. Record failures, skips, commands and results. Verify no unexplained skips or failing checks remain.
+- [ ] **24. Prepare deployment documentation.** Correct the existing .env.example, document frontend and backend variable names, required values, secret handling and disabled features. Update README versions, exact tested commands, troubleshooting, backup, restore and rollback. Verify setup from a clean checkout without private files.
+- [ ] **25. Rehearse the release.** Run the local deployment sequence below. Record memory and storage needs, compare with free hosting, and prepare an interview walkthrough. Verify a restart preserves reports, private images and queued jobs. Record cloud checks separately until the owner deploys.
+
+If infrastructure delays threaten the target, flag the schedule risk early. Keep privacy, human review and the full claim workflow mandatory. Discuss scope changes before moving any MVP item.
+
+## Deployment sequence for the owner
+
+These are planned steps. Task 24 will supply commands verified against the finished code. No cloud resources have been provisioned.
+
+1. **Choose a target.** Check the free options below first. Use local Docker if capacity, architecture, HTTPS, durable storage or budget checks fail. Avoid trial-only allowances and automatic billing.
+2. **Prepare configuration.** Set unique database, MinIO and application secrets outside Git. Set API, frontend, storage and weather endpoints, allowed origins and token lifetimes. Keep demo seeding, untrained inference and SMS disabled.
+3. **Start infrastructure.** From backend validate Compose, build the PostGIS image and start PostgreSQL, Redis and MinIO with persistent volumes. Keep data services private. Verify health and private bucket access.
+4. **Prepare the database.** Back up existing data and evidence, verify restoration on an isolated copy, run Alembic to head and bootstrap the first administrator interactively.
+5. **Launch the backend.** Start one API instance with the existing in-process workers. Confirm readiness and stream consumption. For cloud use, configure HTTPS for the API and signed evidence access without exposing the storage console.
+6. **Launch the frontend.** Set its API address before building. Run the production build locally or configure the frontend project root on the eligible host. Verify CORS, TLS, camera, GPS, service worker and signed images from the actual browser origin.
+7. **Smoke-test and recover.** Repeat the acceptance test, inspect errors and verify persistence. On failure pause new submissions, preserve new records, revert to the last compatible release and use the tested recovery procedure if schema rollback is needed.
+
+### ₹0 hosting assessment
+
+| Option | Decision and verification |
+| --- | --- |
+| [Vercel Hobby](https://vercel.com/docs/plans/hobby) | Candidate for a personal portfolio frontend. Check [usage terms](https://vercel.com/legal/terms) before pilot use. Requires a separately reachable HTTPS API. |
+| [Oracle Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) | Candidate for the backend and persistent services on one VM. Verify regional capacity, free allocation, Arm support for the current PostGIS image and Python packages, backups and idle reclamation risk. |
+| [Render Free](https://render.com/docs/free) | Unsuitable for dependable background processing. Idle web services sleep, files are ephemeral and free Key Value lacks disk persistence. |
+| Local Docker fallback | Run the existing infrastructure in Compose with the API and Next.js on the host. Verify on localhost or trusted HTTPS for a separate phone. Keep a working local demo even if the cloud is unavailable. |
+
+## Pilot readiness and later scope
+
+- [ ] **26. Pilot safeguards.** Before accepting real participant data, agree on consent, access, retention, recovery, support and disputed decisions with the pilot organizer. Verify a supervised walkthrough, cross-account isolation and restoration of database and evidence together.
+- [ ] **27. Train a crop-damage classifier.** Confirm dataset rights and labels, separate farms across train and evaluation sets, train within approved resources and version the checkpoint. Report held-out per-class metrics, confusion matrix and limits before enabling advisory predictions. Retain human review.
+- [ ] **28. Confirm weather drafts.** Connect weather-event matching to farmer confirmation. Verify correct farm ownership, one draft per event and no duplicate report on confirmation.
+- [ ] **29. Validate drone analysis.** Distinguish RGB proxies from genuine multispectral measurements throughout storage, review and exports. Verify known imagery and missing-band behavior.
+- [ ] **30. Validate village alerts.** Check opt-in, recipient selection, retry limits and duplicate suppression without sending SMS. Require explicit paid-service and sending permission before any live test.
+- [ ] **31. Complete advanced PMFBY handoff.** Confirm the recipient's required format and authorization. Validate the exported file against that specification before any external transfer.
