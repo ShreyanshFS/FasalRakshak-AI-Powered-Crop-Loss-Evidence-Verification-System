@@ -2,14 +2,15 @@
 
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiService, LossReportOut } from "@/lib/api";
+import { logout, ownerId } from "@/lib/session";
+import { apiError, apiService, LossReportOut } from "@/lib/api";
 import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Cpu, Calendar, CloudRain, ChevronRight, Download, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { SyncStatusPanel } from "@/components/SyncStatusPanel";
 
 // Phase 7.2 — mirrors backend CERTIFICATE_ELIGIBLE_STATUSES in reports.py;
 // a certificate can only be issued once a claim is actually approved.
-const CERTIFICATE_ELIGIBLE_STATUSES = new Set(["verified", "auto_approved"]);
+const CERTIFICATE_ELIGIBLE_STATUSES = new Set(["verified"]);
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -23,17 +24,22 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 export default function FarmerClaimsPage() {
-  const [hasToken, setHasToken] = useState(false);
+  const [owner, setOwner] = useState<string | null>(null);
 
   useEffect(() => {
-    setHasToken(!!localStorage.getItem("access_token"));
+    const timer = setTimeout(() => {
+      const user = ownerId();
+      if (!user) window.location.replace("/login?redirect=/farmer/claims");
+      else setOwner(user);
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const { data: claims, isLoading, isError, error } = useQuery({
-    queryKey: ["farmer-claims"],
+    queryKey: ["farmer-claims", owner],
     queryFn: () => apiService.getMyReports(),
     retry: false,
-    enabled: hasToken,
+    enabled: !!owner,
   });
 
   return (
@@ -45,6 +51,7 @@ export default function FarmerClaimsPage() {
           </Link>
           <h1 className="font-display font-semibold text-lg text-primary">My Claims</h1>
         </div>
+        <button onClick={logout}>Sign out</button>
       </header>
 
       <div className="flex-1 p-6 flex flex-col gap-4 overflow-y-auto">
@@ -59,7 +66,7 @@ export default function FarmerClaimsPage() {
           <div className="flex flex-col items-center justify-center flex-1 text-center">
             <AlertCircle className="text-red-500 mb-4" size={48} />
             <p className="text-white font-medium">Failed to load claims</p>
-            <p className="text-red-400 text-sm mt-2">{(error as any)?.message || "Authentication or network error"}</p>
+            <p className="text-red-400 text-sm mt-2">{error?.message || "Authentication or network error"}</p>
           </div>
         ) : claims && claims.length > 0 ? (
           <>
@@ -92,7 +99,7 @@ export default function FarmerClaimsPage() {
           <div className="flex flex-col items-center justify-center flex-1 text-center">
             <AlertCircle className="text-zinc-600 mb-4" size={48} />
             <p className="text-white font-medium">No Claims Found</p>
-            <p className="text-zinc-400 text-sm mt-2">You haven't submitted any crop loss reports yet.</p>
+            <p className="text-zinc-400 text-sm mt-2">You have not submitted any crop loss reports yet.</p>
           </div>
         )}
       </div>
@@ -236,7 +243,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
                         </button>
                         {certificateMutation.isError && (
                           <p className="text-xs text-red-400 mt-1.5">
-                            {(certificateMutation.error as any)?.response?.data?.detail || "Could not generate certificate."}
+                            {apiError(certificateMutation.error, "Could not generate certificate.")}
                           </p>
                         )}
                       </div>

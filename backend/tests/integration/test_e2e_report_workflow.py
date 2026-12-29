@@ -267,3 +267,11 @@ async def test_login_and_role_boundaries(client):
     forbidden = await client.post("/api/auth/admin/users", headers=_auth(official),
         json={"phone": uuid.uuid4().hex[:16], "password": password, "name": "Test", "role": "admin"})
     assert forbidden.status_code == 403
+
+    refresh = login.json()["data"]["refresh_token"]
+    rotated = await client.post("/api/auth/refresh", json={"refresh_token": refresh})
+    assert rotated.status_code == 200
+    assert (await client.post("/api/auth/refresh", json={"refresh_token": refresh})).status_code == 401
+    current = {"refresh_token": rotated.json()["data"]["refresh_token"]}
+    assert (await client.post("/api/auth/logout", json=current)).status_code == 200
+    assert (await client.post("/api/auth/refresh", json=current)).status_code == 401

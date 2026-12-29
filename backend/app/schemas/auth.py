@@ -1,14 +1,24 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
-class RegisterRequest(BaseModel):
+class NewAccount(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    phone: str = Field(min_length=7, max_length=20)
+    password: str = Field(min_length=8, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value.strip() or len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be nonblank and at most 72 UTF-8 bytes")
+        return value
+
+
+class RegisterRequest(NewAccount):
     """
     Public self-registration. Phase 5.2: LOCKED to 'farmer' only.
     Officials and admins can NEVER self-register — see AdminCreateUserRequest.
     """
-    name: str
-    phone: str
-    password: str
     language: str = "hi"
     # NOTE: 'role' field REMOVED from this schema entirely. Public registration
     # always creates a farmer account — there is no way for the client to
@@ -18,14 +28,11 @@ class RegisterRequest(BaseModel):
     # be re-introduced by accident later.
 
 
-class AdminCreateUserRequest(BaseModel):
+class AdminCreateUserRequest(NewAccount):
     """
     NEW (Phase 5.2) — used ONLY by the admin-only endpoint to create
     official or admin accounts. Requires an authenticated admin caller.
     """
-    name: str
-    phone: str
-    password: str
     role: str  # 'official' | 'admin' — farmer accounts don't need this endpoint
     language: str = "hi"
 

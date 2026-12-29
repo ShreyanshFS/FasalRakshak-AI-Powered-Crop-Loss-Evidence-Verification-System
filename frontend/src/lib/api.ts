@@ -1,3 +1,4 @@
+import { API_BASE, renewSession, saveSession } from "./session";
 import axios from "axios";
 
 // Match exact shapes from API_SPECIFICATION.md and backend Pydantic models
@@ -112,7 +113,7 @@ export interface BatchExportResponse {
 
 // Create an Axios instance
 export const api = axios.create({
-  baseURL: "http://localhost:8000/api",
+  baseURL: API_BASE,
 });
 
 // Interceptor to attach JWT token
@@ -129,8 +130,15 @@ api.interceptors.request.use((config) => {
 // Interceptor to surface API errors consistently
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    return Promise.reject(error);
+  async (error) => {
+    const request = error.config;
+    if (error.response?.status !== 401 || !request || request.retried ||
+        request.url?.startsWith("/auth/")) throw error;
+    const token = request.headers.Authorization?.replace(/^Bearer /, "");
+    if (!token) throw error;
+    request.retried = true;
+    await renewSession(token);
+    return api.request(request);
   }
 );
 
@@ -151,7 +159,7 @@ export const apiService = {
     formData.append("status", status);
     if (remarks) formData.append("remarks", remarks);
 
-    const res = await api.patch<StandardResponse<any>>(`/reports/${reportId}/status`, formData);
+    const res = await api.patch<StandardResponse<{ status: string; remarks?: string }>>(`/reports/${reportId}/status`, formData);
     return res.data.data;
   },
 
@@ -191,16 +199,17 @@ export const apiService = {
 
   // Auth
   login: async (phone: string, password: string) => {
-    const res = await api.post<StandardResponse<{ access_token: string; role: string }>>("/auth/login", {
+    const res = await api.post<StandardResponse<{ access_token: string; refresh_token: string; role: string }>>("/auth/login", {
       phone,
       password,
     });
 
-    const { access_token } = res.data.data;
-    if (typeof window !== "undefined") {
-      localStorage.setItem("access_token", access_token);
-    }
-
+    saveSession(res.data.data);
     return res.data.data;
   },
 };
+
+export function apiError(error: unknown, fallback: string) {
+  const detail = axios.isAxiosError(error) ? error.response?.data?.detail : undefined;
+  return typeof detail === "string" ? detail : fallback;
+}

@@ -106,12 +106,14 @@ function AccountForm() {
             <label className="text-sm font-medium text-zinc-300">Password</label>
             <input
               type="password"
+              minLength={8}
+              maxLength={72}
               required
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-              placeholder="Create a password"
+              placeholder="At least 8 characters"
               autoComplete="new-password"
             />
           </div>

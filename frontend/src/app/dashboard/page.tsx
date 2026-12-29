@@ -5,13 +5,14 @@ import { useRouter } from "next/navigation";
 import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, CloudRain, Fingerprint, Activity, Clock, Loader2, MapPin, Layers, Download, FileDown, X } from "lucide-react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, apiService, LossReportOut, GeoCluster } from "@/lib/api";
+import { logout } from "@/lib/session";
+import { apiError, apiService, WeatherSummary, GeoCluster } from "@/lib/api";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 // Phase 7.2 — mirrors backend CERTIFICATE_ELIGIBLE_STATUSES in reports.py;
 // a certificate can only be issued once a claim is actually approved.
-const CERTIFICATE_ELIGIBLE_STATUSES = new Set(["verified", "auto_approved"]);
+const CERTIFICATE_ELIGIBLE_STATUSES = new Set(["verified"]);
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -30,7 +31,7 @@ export default function OfficialDashboard() {
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [remarks, setRemarks] = useState("");
   const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+
   const [userRole, setUserRole] = useState<string | null>(null);
   const [showBatchExport, setShowBatchExport] = useState(false);
   const queryClient = useQueryClient();
@@ -114,6 +115,7 @@ export default function OfficialDashboard() {
       {/* LEFT SIDEBAR: Inbox */}
       <aside className="w-96 border-r border-border bg-card flex flex-col z-10 shadow-2xl relative">
         <div className="p-6 border-b border-border">
+          <button className="float-right text-sm text-zinc-300" onClick={logout}>Sign out</button>
           <Link href="/" className="font-display font-bold text-xl text-white mb-6 block">
             Fasal<span className="text-primary">Rakshak</span> HQ
           </Link>
@@ -150,17 +152,12 @@ export default function OfficialDashboard() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {authError ? (
-            <div className="p-4 text-center">
-              <AlertTriangle className="text-red-500 mx-auto mb-2" size={24} />
-              <p className="text-red-400 text-sm">{authError}</p>
-            </div>
-          ) : isLoading || !authReady ? (
+          {isLoading || !authReady ? (
             <div className="flex justify-center p-8 text-zinc-500"><Loader2 className="animate-spin" /></div>
           ) : isError ? (
             <div className="p-4 text-center">
               <AlertTriangle className="text-red-500 mx-auto mb-2" size={24} />
-              <p className="text-red-400 text-sm">{(error as any)?.message || "Failed to load reports."}</p>
+              <p className="text-red-400 text-sm">{error?.message || "Failed to load reports."}</p>
             </div>
           ) : reports?.map((report) => (
             <div
@@ -246,7 +243,7 @@ export default function OfficialDashboard() {
                 </div>
                 {certificateMutation.isError && (
                   <p className="text-xs text-red-400">
-                    {(certificateMutation.error as any)?.response?.data?.detail || "Could not generate certificate."}
+                    {apiError(certificateMutation.error, "Could not generate certificate.")}
                   </p>
                 )}
                 <input
@@ -425,7 +422,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
 
             {mutation.isError && (
               <p className="text-xs text-red-400">
-                {(mutation.error as any)?.response?.data?.detail || "Failed to compile batch."}
+                {apiError(mutation.error, "Failed to compile batch.")}
               </p>
             )}
 
@@ -701,7 +698,15 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
 
 
 
-function buildPopupHTML(p: any): string {
+type PopupData = Omit<GeoCluster, "cluster_id" | "lat" | "lng" | "weather"> &
+  Omit<WeatherSummary, "event_type"> & { color: string };
+
+function buildPopupHTML(p: PopupData): string {
+  const escape = (value: string) => {
+    const span = document.createElement("span");
+    span.textContent = value;
+    return span.innerHTML;
+  };
   const narrativeColor =
     p.correlation_narrative?.includes("strong") ? "#10b981" :
     p.correlation_narrative?.includes("Moderate") ? "#f59e0b" : "#f87171";
@@ -715,7 +720,7 @@ function buildPopupHTML(p: any): string {
     <div style="font-family: 'Inter', sans-serif; color: #e4e4e7; padding: 2px;">
       <div style="margin-bottom:10px;">
         <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:2px;">
-          ${p.village}, ${p.district}
+          ${escape(p.village)}, ${escape(p.district)}
         </div>
         <div style="font-size:11px; color:#71717a;">GIS Cluster Summary</div>
       </div>
@@ -725,7 +730,7 @@ function buildPopupHTML(p: any): string {
           📋 ${p.report_count} report${p.report_count !== 1 ? "s" : ""}
         </span>
         <span style="background:${p.color}22; border:1px solid ${p.color}55; border-radius:6px; padding:3px 8px; font-size:11px; color:${p.color};">
-          ${p.dominant_incident_type}
+          ${escape(p.dominant_incident_type)}
         </span>
       </div>
 
@@ -755,7 +760,7 @@ function buildPopupHTML(p: any): string {
 
       <div style="background:#18181b; border-radius:10px; padding:10px; border:1px solid ${narrativeColor}44;">
         <div style="font-size:10px; color:${narrativeColor}; font-weight:700; margin-bottom:4px; text-transform:uppercase; letter-spacing:0.05em;">Weather Causality</div>
-        <div style="font-size:11px; color:#d4d4d8; line-height:1.5;">${p.correlation_narrative}</div>
+        <div style="font-size:11px; color:#d4d4d8; line-height:1.5;">${escape(p.correlation_narrative)}</div>
       </div>
     </div>
   `;
