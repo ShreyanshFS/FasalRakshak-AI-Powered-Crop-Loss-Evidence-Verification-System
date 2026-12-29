@@ -31,8 +31,19 @@ TEST_INCIDENT_TIME = "2025-07-15T10:30:00+00:00"
 
 
 async def _register(client: AsyncClient, *, name: str, phone: str, role: str, password: str) -> str:
+    headers = {}
+    path = "/api/auth/register"
+    if role == "official":
+        from app.db.session import AsyncSessionLocal
+        from app.services.auth_service import create_access_token, create_user
+
+        async with AsyncSessionLocal() as db:
+            admin = await create_user(db, "Test administrator", uuid.uuid4().hex[:18],
+                                      uuid.uuid4().hex, "admin", "en")
+            headers = _auth(create_access_token(admin.id, admin.role, admin.name))
+        path = "/api/auth/admin/users"
     resp = await client.post(
-        "/api/auth/register",
+        path, headers=headers,
         json={"name": name, "phone": phone, "password": password, "role": role, "language": "en"},
     )
     assert resp.status_code == 201, resp.text
@@ -240,3 +251,22 @@ async def test_official_can_reject_report(client: AsyncClient):
     )
     assert reject_resp.status_code == 200
     assert reject_resp.json()["data"]["status"] == "rejected"
+
+
+async def test_login_and_role_boundaries(client):
+    phone = uuid.uuid4().hex[:16]
+    password = uuid.uuid4().hex
+    farmer = await _register(client, name="Test farmer", phone=phone, role="farmer", password=password)
+    login = await client.post("/api/auth/login", json={"phone": phone, "password": password})
+    assert login.status_code == 200, login.text
+    assert login.json()["data"]["role"] == "farmer"
+    invalid = await client.post("/api/auth/login", json={"phone": phone, "password": "wrong"})
+    assert invalid.status_code == 401
+    forbidden = await client.get("/api/reports", headers=_auth(farmer))
+    assert forbidden.status_code == 403
+    official = await _register(client, name="Test official", phone=uuid.uuid4().hex[:16],
+                               role="official", password=password)
+    assert (await client.get("/api/reports", headers=_auth(official))).status_code == 200
+    forbidden = await client.post("/api/auth/admin/users", headers=_auth(official),
+        json={"phone": uuid.uuid4().hex[:16], "password": password, "name": "Test", "role": "admin"})
+    assert forbidden.status_code == 403
