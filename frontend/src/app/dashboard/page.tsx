@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, CloudRain, Fingerprint, Activity, Clock, Loader2, MapPin, Layers, Download, FileDown, X } from "lucide-react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useText } from "@/app/providers";
 import { logout } from "@/lib/session";
 import { apiError, apiService, WeatherSummary, GeoCluster } from "@/lib/api";
 import * as maplibregl from "maplibre-gl";
@@ -26,6 +27,7 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 export default function OfficialDashboard() {
+  const t = useText();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"map" | "list">("list");
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
@@ -111,11 +113,11 @@ export default function OfficialDashboard() {
   };
 
   return (
-    <div className="flex h-screen bg-background text-foreground overflow-hidden">
+    <div className="flex h-[calc(100dvh-2rem)] bg-background text-foreground overflow-hidden">
       {/* LEFT SIDEBAR: Inbox */}
       <aside className="w-96 border-r border-border bg-card flex flex-col z-10 shadow-2xl relative">
         <div className="p-6 border-b border-border">
-          <button className="float-right text-sm text-zinc-300" onClick={logout}>Sign out</button>
+          <button className="float-right text-sm text-zinc-300" onClick={logout}>{t("Sign out", "लॉग आउट")}</button>
           <Link href="/" className="font-display font-bold text-xl text-white mb-6 block">
             Fasal<span className="text-primary">Rakshak</span> HQ
           </Link>
@@ -231,16 +233,19 @@ export default function OfficialDashboard() {
                     disabled={mutation.isPending}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition-colors border border-emerald-500/20 disabled:opacity-50"
                   >
-                    <CheckCircle2 size={16} /> Approve
+                    <CheckCircle2 size={16} /> {t("Approve", "स्वीकृत करें")}
                   </button>
                   <button
                     onClick={() => handleStatusUpdate("rejected")}
                     disabled={mutation.isPending}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors border border-red-500/20 disabled:opacity-50"
                   >
-                    <XCircle size={16} /> Reject
+                    <XCircle size={16} /> {t("Reject", "अस्वीकार करें")}
                   </button>
                 </div>
+                {mutation.isError && <p role="alert" className="text-red-400">
+                  {apiError(mutation.error, t("Decision could not be saved.", "निर्णय सहेजा नहीं गया।"))}
+                </p>}
                 {certificateMutation.isError && (
                   <p className="text-xs text-red-400">
                     {apiError(certificateMutation.error, "Could not generate certificate.")}
@@ -250,7 +255,7 @@ export default function OfficialDashboard() {
                   type="text"
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Audit remarks (optional)"
+                  placeholder={t("Reason required for rejection", "अस्वीकृति का कारण लिखें")}
                   className="bg-input border border-border text-xs text-white rounded px-3 py-1.5 w-full outline-none focus:border-primary"
                 />
               </div>
@@ -447,6 +452,13 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
               <p className="text-zinc-400">Location: <span className="text-white">{result?.district}, {result?.state}</span></p>
               <p className="text-zinc-400">Date range: <span className="text-white">{result?.date_range.start} → {result?.date_range.end}</span></p>
               <p className="text-zinc-400">Claims included: <span className="text-white">{result?.claim_count}</span></p>
+              {result && result.claim_count > 0 && (
+                <button className="text-primary" onClick={() => downloadBlob(
+                  new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
+                  "verified-claims-" + result.batch_id + ".json")}>
+                  Download verified claims (JSON)
+                </button>
+              )}
               {result?.dataset_url && (
                 <a
                   href={result.dataset_url}

@@ -21,6 +21,7 @@ export interface AIAssessmentOut {
 }
 
 export interface LossReportOut {
+  review_remarks?: string | null;
   id: string;
   farmer_name: string;
   farmer_phone: string;

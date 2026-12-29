@@ -1,4 +1,5 @@
 "use client";
+import { useText } from "@/app/providers";
 
 import { isAxiosError } from "axios";
 import { Suspense, useState } from "react";
@@ -11,6 +12,7 @@ export default function LoginPage() {
 }
 
 function AccountForm() {
+  const t = useText();
   const router = useRouter();
   const searchParams = useSearchParams();
   const requested = searchParams.get("redirect");
@@ -34,9 +36,9 @@ function AccountForm() {
     } catch (err) {
       const status = isAxiosError(err) ? err.response?.status : undefined;
       if (status === 401) {
-        setError("Incorrect phone number or password.");
+        setError(t("Incorrect phone number or password.", "फ़ोन नंबर या पासवर्ड गलत है।"));
       } else {
-        setError("Could not reach the server. Please try again.");
+        setError(t("Could not reach the server. Please try again.", "सर्वर से संपर्क नहीं हुआ। दोबारा कोशिश करें।"));
       }
     } finally {
       setIsSubmitting(false);
@@ -47,7 +49,7 @@ function AccountForm() {
     <main className="min-h-screen bg-background flex items-center justify-center p-6">
       <div className="w-full max-w-md glass p-8 rounded-xl border border-border">
         <h1 className="font-display font-semibold text-2xl text-white mb-1">FasalRakshak</h1>
-        <p className="text-sm text-zinc-400 mb-6">Log in to continue</p>
+        <p className="text-sm text-zinc-400 mb-6">{t("Log in to continue", "आगे बढ़ने के लिए लॉग इन करें")}</p>
 
         {error && (
           <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">
@@ -57,7 +59,7 @@ function AccountForm() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">Phone Number</label>
+            <label className="text-sm font-medium text-zinc-300">{t("Phone Number", "फ़ोन नंबर")}</label>
             <input
               type="tel"
               required
@@ -70,7 +72,7 @@ function AccountForm() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">Password</label>
+            <label className="text-sm font-medium text-zinc-300">{t("Password", "पासवर्ड")}</label>
             <input
               type="password"
               required
@@ -87,7 +89,7 @@ function AccountForm() {
             disabled={isSubmitting}
             className="w-full bg-primary hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold py-4 rounded-xl transition-colors mt-2"
           >
-            {isSubmitting ? "Logging in..." : "Log In"}
+            {isSubmitting ? t("Logging in...", "लॉग इन हो रहा है...") : t("Log In", "लॉग इन")}
           </button>
         </form>
 
@@ -97,7 +99,7 @@ function AccountForm() {
             href={redirectTarget ? `/register?redirect=${encodeURIComponent(redirectTarget)}` : "/register"}
             className="text-emerald-400 hover:text-emerald-300 font-medium"
           >
-            Register
+            {t("Register", "पंजीकरण करें")}
           </Link>
         </p>
       </div>

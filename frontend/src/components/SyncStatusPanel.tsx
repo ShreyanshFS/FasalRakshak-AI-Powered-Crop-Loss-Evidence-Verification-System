@@ -1,3 +1,5 @@
+"use client";
+import { useText } from "@/app/providers";
 /**
  * SyncStatusPanel — Phase 8.5
  *
@@ -22,7 +24,6 @@
  *     since "will retry automatically" isn't reassuring on its own when a
  *     farmer is looking at a claim that's been stuck for a while.
  */
-"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { type OfflineClaim, getAllOfflineClaims, deleteOfflineClaim } from "@/lib/offline/db";
@@ -59,6 +60,7 @@ function statusColor(status: OfflineClaim["syncStatus"]): string {
 }
 
 export function SyncStatusPanel() {
+  const t = useText();
   const [claims, setClaims] = useState<OfflineClaim[]>([]);
   const [isRetrying, setIsRetrying] = useState(false);
 
@@ -136,7 +138,9 @@ export function SyncStatusPanel() {
               <span
                 className={`text-xs px-2 py-0.5 rounded-full whitespace-nowrap ${statusColor(claim.syncStatus)}`}
               >
-                {statusLabel(claim.syncStatus)}
+                {t(statusLabel(claim.syncStatus), {
+                  pending: "अपलोड बाकी", syncing: "भेज रहे हैं", synced: "अपलोड पूरा", failed: "अपलोड विफल"
+                }[claim.syncStatus])}
               </span>
               {claim.syncStatus === "failed" && (
                 <button
@@ -144,7 +148,7 @@ export function SyncStatusPanel() {
                   onClick={() => handleDiscard(claim.localId)}
                   className="text-xs text-muted-foreground underline hover:text-foreground"
                 >
-                  Discard
+                  {t("Discard", "हटाएँ")}
                 </button>
               )}
             </div>

@@ -1,4 +1,5 @@
 "use client";
+import { useText } from "@/app/providers";
 
 import { isAxiosError } from "axios";
 import { Suspense, useState } from "react";
@@ -11,6 +12,7 @@ export default function RegisterPage() {
 }
 
 function AccountForm() {
+  const t = useText();
   const router = useRouter();
   const searchParams = useSearchParams();
   const requested = searchParams.get("redirect");
@@ -45,7 +47,7 @@ function AccountForm() {
       if (status === 409) {
         setError("An account with this phone number already exists. Please log in instead.");
       } else {
-        setError("Could not reach the server. Please try again.");
+        setError(t("Could not reach the server. Please try again.", "सर्वर से संपर्क नहीं हुआ। दोबारा कोशिश करें।"));
       }
     } finally {
       setIsSubmitting(false);
@@ -56,7 +58,7 @@ function AccountForm() {
     <main className="min-h-screen bg-background flex items-center justify-center p-6">
       <div className="w-full max-w-md glass p-8 rounded-xl border border-border">
         <h1 className="font-display font-semibold text-2xl text-white mb-1">FasalRakshak</h1>
-        <p className="text-sm text-zinc-400 mb-6">Create an account</p>
+        <p className="text-sm text-zinc-400 mb-6">{t("Create an account", "खाता बनाएँ")}</p>
 
         {error && (
           <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">
@@ -68,7 +70,7 @@ function AccountForm() {
                   href={redirectTarget ? `/login?redirect=${encodeURIComponent(redirectTarget)}` : "/login"}
                   className="underline font-medium"
                 >
-                  Log in
+                  {t("Log in", "लॉग इन")}
                 </Link>
               </>
             )}
@@ -77,7 +79,7 @@ function AccountForm() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">Full Name</label>
+            <label className="text-sm font-medium text-zinc-300">{t("Full Name", "पूरा नाम")}</label>
             <input
               type="text"
               required
@@ -90,7 +92,7 @@ function AccountForm() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">Phone Number</label>
+            <label className="text-sm font-medium text-zinc-300">{t("Phone Number", "फ़ोन नंबर")}</label>
             <input
               type="tel"
               required
@@ -103,10 +105,9 @@ function AccountForm() {
           </div>
 
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">Password</label>
+            <label className="text-sm font-medium text-zinc-300">{t("Password", "पासवर्ड")}</label>
             <input
               type="password"
-              minLength={8}
               maxLength={72}
               required
               minLength={8}
@@ -118,14 +119,14 @@ function AccountForm() {
             />
           </div>
 
-          <p className="text-sm text-zinc-400">This creates a farmer account. Officials need an administrator invitation.</p>
+          <p className="text-sm text-zinc-400">{t("This creates a farmer account. Officials need an administrator invitation.", "यह किसान खाता है। अधिकारी अपने प्रशासक से संपर्क करें।")}</p>
 
           <button
             type="submit"
             disabled={isSubmitting}
             className="w-full bg-primary hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold py-4 rounded-xl transition-colors mt-2"
           >
-            {isSubmitting ? "Creating account..." : "Register"}
+            {isSubmitting ? t("Creating account...", "खाता बन रहा है...") : t("Register", "पंजीकरण करें")}
           </button>
         </form>
 
@@ -135,7 +136,7 @@ function AccountForm() {
             href={redirectTarget ? `/login?redirect=${encodeURIComponent(redirectTarget)}` : "/login"}
             className="text-emerald-400 hover:text-emerald-300 font-medium"
           >
-            Log in
+            {t("Log in", "लॉग इन")}
           </Link>
         </p>
       </div>

@@ -1,8 +1,10 @@
 "use client";
+import { useText } from "@/app/providers";
 
 import { Suspense, useState, useRef, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw, Satellite } from "lucide-react";
+import { logout, ownerId } from "@/lib/session";
 import Link from "next/link";
 import { countPendingOfflineClaims } from "@/lib/offline/db";
 import { useOfflineClaimSubmit } from "@/lib/offline/useOfflineClaimSubmit";
@@ -12,6 +14,7 @@ export default function FarmerPortal() {
 }
 
 function ClaimForm() {
+  const t = useText();
   const router = useRouter();
   const searchParams = useSearchParams();
   // Phase 6.4 — set when arriving from a weather-triggered draft claim
@@ -19,6 +22,8 @@ function ClaimForm() {
   const draftId = searchParams.get("draft_id");
   const { submitClaim, isSubmitting } = useOfflineClaimSubmit();
 
+  const [queued, setQueued] = useState(false);
+  const [incidentTime, setIncidentTime] = useState("");
   const [step, setStep] = useState(1);
   const [isLocating, setIsLocating] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -72,7 +77,7 @@ function ClaimForm() {
       const token =
         typeof window !== "undefined" ? window.localStorage.getItem("access_token") : null;
 
-      if (!token) {
+      if (!token || !ownerId()) {
         const redirectTarget = draftId ? `/farmer?draft_id=${draftId}` : "/farmer";
         router.replace(`/login?redirect=${encodeURIComponent(redirectTarget)}`);
         return;
@@ -96,25 +101,13 @@ function ClaimForm() {
           const lng = pos.coords.longitude;
           setLocation({ lat, lng });
 
-          try {
-            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
-            const data = await res.json();
-            
-            setGeocodeData({
-              village: data.address.village || data.address.town || data.address.city || "Unknown Location",
-              district: data.address.county || data.address.state_district || "Unknown District",
-              state: data.address.state || "Unknown State"
-            });
-          } catch (error) {
-            console.error("Geocoding failed", error);
-            setGeocodeData({ village: "Demo Village", district: "Karnal", state: "Haryana" });
-          }
-
+          // Never send precise GPS to a third party or infer a village while offline.
+          setGeocodeData({ village: "", district: "", state: "" });
           setIsLocating(false);
         },
         (err) => {
           console.error(err);
-          alert("Could not get location. Please enable GPS permissions.");
+          alert(t("Could not get location. Please enable GPS permissions.", "स्थान नहीं मिला। जीपीएस की अनुमति दें।"));
           setIsLocating(false);
         },
         { enableHighAccuracy: true }
@@ -154,7 +147,10 @@ function ClaimForm() {
     }
 
     const { village, district, state } = geocodeData;
-    const now = new Date().toISOString();
+    if (!incidentTime || Date.parse(incidentTime) > Date.now()) {
+      alert(t("Enter the actual incident time, up to the current time.", "नुकसान का सही समय दर्ज करें। भविष्य का समय नहीं चुनें।"));
+      return;
+    }
 
     const outcome = await submitClaim({
       cropType,
@@ -164,7 +160,7 @@ function ClaimForm() {
       state,
       lat: location.lat,
       lng: location.lng,
-      incidentTime: now,
+      incidentTime: new Date(incidentTime).toISOString(),
       description: "",
       draftId,
       photo: imageFile,
@@ -182,9 +178,7 @@ function ClaimForm() {
       return;
     }
 
-    // "submitted" (sent immediately) and "queued" (saved for background
-    // sync) both land the farmer on the same confirmation step — isOnline
-    // still drives which message they see there.
+    setQueued(outcome.status === "queued");
     if (outcome.status === "queued") {
       refreshPendingCount();
     }
@@ -203,7 +197,7 @@ function ClaimForm() {
 
   return (
     <main className="min-h-screen bg-background flex flex-col w-full md:max-w-7xl mx-auto border-x border-border shadow-2xl relative">
-      <header className="p-4 border-b border-border bg-card/80 backdrop-blur-md sticky top-0 z-10 flex justify-between items-center">
+      <header className="flex-wrap gap-3 p-4 border-b border-border bg-card/80 backdrop-blur-md sticky top-0 z-10 flex justify-between items-center">
         <h1 className="font-display font-semibold text-lg text-primary">FasalRakshak</h1>
         <div className="flex items-center gap-4">
           {!isOnline && <WifiOff size={16} className="text-warning" />}
@@ -212,8 +206,8 @@ function ClaimForm() {
               <RefreshCcw size={12} /> {pendingSync} queued
             </span>
           )}
-          <Link href="/farmer/claims" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">My Claims</Link>
-          <Link href="/" className="text-xs text-zinc-400 hover:text-white">Exit</Link>
+          <Link href="/farmer/claims" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">{t("My Claims", "मेरे दावे")}</Link>
+          <button onClick={logout} className="text-xs text-zinc-400 hover:text-white">{t("Sign out", "लॉग आउट")}</button>
         </div>
       </header>
 
@@ -225,7 +219,7 @@ function ClaimForm() {
         </div>
 
         <h2 className="text-2xl font-display font-bold text-white">
-          Report Crop Loss
+          {t("Report Crop Loss", "फ़सल का नुकसान दर्ज करें")}
         </h2>
 
         {draftId && (
@@ -237,60 +231,64 @@ function ClaimForm() {
 
         {step === 1 && (
           <div className="space-y-6 flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4">
+            <label className="grid gap-2 text-sm text-zinc-300">{t("When did the damage happen?", "नुकसान कब हुआ?")}
+              <input type="datetime-local" required className="bg-input p-4 rounded-xl text-white"
+                value={incidentTime} onChange={e => setIncidentTime(e.target.value)} />
+            </label>
             <div className="space-y-2">
-              <label className="text-sm font-medium text-zinc-300">Select Crop</label>
-              <select 
+              <label className="text-sm font-medium text-zinc-300">{t("Select Crop", "फ़सल चुनें")}</label>
+              <select
                 value={cropType}
                 onChange={(e) => setCropType(e.target.value)}
                 className="w-full bg-input border border-border rounded-xl p-4 text-white appearance-none outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
               >
-                <option value="Wheat">Wheat</option>
-                <option value="Rice">Rice / Paddy</option>
-                <option value="Cotton">Cotton</option>
+                <option value="Wheat">{t("Wheat", "गेहूँ")}</option>
+                <option value="Rice">{t("Rice / Paddy", "धान")}</option>
+                <option value="Cotton">{t("Cotton", "कपास")}</option>
               </select>
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium text-zinc-300">Incident Type</label>
-              <select 
+              <label className="text-sm font-medium text-zinc-300">{t("Incident Type", "नुकसान का कारण")}</label>
+              <select
                 value={incidentType}
                 onChange={(e) => setIncidentType(e.target.value)}
                 className="w-full bg-input border border-border rounded-xl p-4 text-white appearance-none outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
               >
-                <option value="Flood">Flood</option>
-                <option value="Drought">Drought</option>
-                <option value="Pest Outbreak">Pest Outbreak</option>
-                <option value="Hail">Hail</option>
-                <option value="Fire">Fire</option>
-                <option value="Frost">Frost</option>
-                <option value="Cyclone">Cyclone</option>
-                <option value="Landslide">Landslide</option>
+                <option value="Flood">{t("Flood", "बाढ़")}</option>
+                <option value="Drought">{t("Drought", "सूखा")}</option>
+                <option value="Pest Outbreak">{t("Pest Outbreak", "कीट प्रकोप")}</option>
+                <option value="Hail">{t("Hail", "ओलावृष्टि")}</option>
+                <option value="Fire">{t("Fire", "आग")}</option>
+                <option value="Frost">{t("Frost", "पाला")}</option>
+                <option value="Cyclone">{t("Cyclone", "चक्रवात")}</option>
+                <option value="Landslide">{t("Landslide", "भूस्खलन")}</option>
               </select>
             </div>
-            
-            <button 
+
+            <button
               type="button"
-              onClick={() => setStep(2)}
+              disabled={!incidentTime} onClick={() => setStep(2)}
               className="mt-auto w-full bg-primary hover:bg-emerald-400 text-primary-foreground font-semibold py-4 rounded-xl transition-colors"
             >
-              Next Step
+              {t("Next Step", "आगे बढ़ें")}
             </button>
           </div>
         )}
 
         {step === 2 && (
           <div className="space-y-6 flex-1 flex flex-col animate-in fade-in slide-in-from-right-4">
-            <input 
-              type="file" 
-              accept="image/*" 
-              capture="environment" 
-              className="hidden" 
-              ref={fileInputRef} 
-              onChange={handleImageCapture} 
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              ref={fileInputRef}
+              onChange={handleImageCapture}
             />
-            
+
             {!previewUrl ? (
-              <div 
+              <button type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="glass p-6 rounded-xl flex flex-col items-center justify-center text-center gap-4 h-64 border-dashed border-2 border-zinc-700 hover:border-primary/50 transition-colors cursor-pointer"
               >
@@ -298,16 +296,16 @@ function ClaimForm() {
                   <Camera size={32} />
                 </div>
                 <div>
-                  <p className="text-white font-medium">Capture Evidence</p>
-                  <p className="text-sm text-zinc-400 mt-1">Take a clear, well-lit photo of the damaged crop area.</p>
+                  <p className="text-white font-medium">{t("Capture Evidence", "फ़ोटो लें")}</p>
+                  <p className="text-sm text-zinc-400 mt-1">{t("Take a clear, well-lit photo of the damaged crop area.", "अच्छी रोशनी में क्षतिग्रस्त फ़सल की साफ़ फ़ोटो लें।")}</p>
                 </div>
-              </div>
+              </button>
             ) : (
               <div className="relative h-64 rounded-xl overflow-hidden border border-border group cursor-pointer" onClick={() => fileInputRef.current?.click()}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={previewUrl} alt="Evidence" className="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <p className="text-white font-medium flex items-center gap-2"><Camera size={18}/> Retake Photo</p>
+                  <p className="text-white font-medium flex items-center gap-2"><Camera size={18}/> {t("Retake Photo", "दोबारा फ़ोटो लें")}</p>
                 </div>
               </div>
             )}
@@ -353,38 +351,45 @@ function ClaimForm() {
                 <div className="flex items-center gap-3">
                   <MapPin className={location ? "text-primary" : "text-zinc-500"} />
                   <div>
-                    <p className="text-sm font-medium text-white">GPS Location</p>
+                    <p className="text-sm font-medium text-white">{t("GPS Location", "जीपीएस स्थान")}</p>
                     <p className="text-xs text-zinc-400">
-                      {location ? `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}` : "Required for verification"}
+                      {location ? `${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}` : t("Required for verification", "सत्यापन के लिए आवश्यक")}
                     </p>
                   </div>
                 </div>
                 {!location && (
-                  <button 
+                  <button
                     onClick={requestLocation}
                     disabled={isLocating}
                     className="text-xs bg-zinc-800 hover:bg-zinc-700 text-white px-3 py-2 rounded-lg transition-colors"
                   >
-                    {isLocating ? "Locating..." : "Get GPS"}
+                    {isLocating ? t("Locating...", "स्थान खोज रहे हैं...") : t("Get GPS", "स्थान प्राप्त करें")}
                   </button>
                 )}
                 {location && <CheckCircle2 className="text-primary" size={20} />}
               </div>
             </div>
 
+            {geocodeData && (["village", "district", "state"] as const).map(field => (
+              <label key={field} className="grid gap-1 capitalize text-sm">{t(field, {village: "गाँव", district: "ज़िला", state: "राज्य"}[field])}
+                <input required maxLength={100} value={geocodeData[field]} autoComplete="off"
+                  className="bg-input text-white p-3 rounded-xl"
+                  onChange={event => setGeocodeData({ ...geocodeData, [field]: event.target.value })} />
+              </label>
+            ))}
             <div className="flex gap-4 mt-auto">
-              <button 
+              <button
                 onClick={() => setStep(1)}
                 className="w-1/3 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-4 rounded-xl transition-colors"
               >
-                Back
+                {t("Back", "पीछे जाएँ")}
               </button>
-              <button 
+              <button
                 onClick={handleSubmit}
-                disabled={!location || !geocodeData || !imageFile || isSubmitting}
+                disabled={!location || !geocodeData || Object.values(geocodeData).some(v => !v.trim()) || !imageFile || isSubmitting}
                 className="w-2/3 bg-primary hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold py-4 rounded-xl transition-colors flex items-center justify-center gap-2"
               >
-                {isSubmitting ? "Submitting..." : isOnline ? "Submit Claim" : "Queue Offline"} 
+                {isSubmitting ? t("Submitting...", "भेज रहे हैं...") : isOnline ? t("Submit Claim", "दावा भेजें") : t("Queue Offline", "ऑफ़लाइन सहेजें")}
                 <UploadCloud size={18} />
               </button>
             </div>
@@ -393,21 +398,24 @@ function ClaimForm() {
 
         {step === 3 && (
           <div className="space-y-6 flex-1 flex flex-col items-center justify-center text-center animate-in zoom-in-95">
-            <div className={`w-24 h-24 rounded-full flex items-center justify-center mb-4 ${isOnline ? 'bg-primary/20 text-primary' : 'bg-warning/20 text-warning'}`}>
+            <div className={`w-24 h-24 rounded-full flex items-center justify-center mb-4 ${!queued ? 'bg-primary/20 text-primary' : 'bg-warning/20 text-warning'}`}>
               <CheckCircle2 size={48} />
             </div>
             <h2 className="text-3xl font-display font-bold text-white">
-              {isOnline ? "Claim Submitted!" : "Claim Queued Offline"}
+              {!queued ? t("Claim Submitted!", "दावा भेज दिया गया") : t("Claim Queued Offline", "दावा ऑफ़लाइन सहेजा गया")}
             </h2>
             <p className="text-zinc-400">
-              {isOnline 
-                ? "Your evidence is being analyzed by our AI verification engine. You will be notified once the inspection is complete."
-                : "Your claim has been securely saved to your device. It will automatically upload as soon as you regain internet connection."}
+              {!queued
+                ? t("Your evidence was received. An official will review your claim.", "आपके प्रमाण मिल गए हैं। अधिकारी आपके दावे की जाँच करेंगे।")
+                : t("Saved on this device. Reopen the app online with this account to complete the upload.", "इस डिवाइस पर सहेजा गया। इंटरनेट आने पर इसी खाते से ऐप फिर खोलें।")}
             </p>
-            
-            <button 
+
+            <button
               onClick={() => {
                 setStep(1);
+                setLocation(null);
+                setGeocodeData(null);
+                setIncidentTime("");
                 setImageFile(null);
                 setPreviewUrl(null);
                 setDroneImageFile(null);
@@ -415,7 +423,7 @@ function ClaimForm() {
               }}
               className="mt-8 w-full bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-4 rounded-xl transition-colors"
             >
-              Report Another Claim
+              {t("Report Another Claim", "दूसरा दावा दर्ज करें")}
             </button>
           </div>
         )}

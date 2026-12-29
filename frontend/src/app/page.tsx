@@ -1,7 +1,10 @@
+"use client";
+import { useText } from "@/app/providers";
 import Link from "next/link";
 import { ArrowRight, Sprout, ShieldCheck } from "lucide-react";
 
 export default function Home() {
+  const t = useText();
   return (
     <main className="flex-1 flex flex-col items-center justify-center p-6 relative overflow-hidden min-h-screen">
       {/* Background glow effects */}
@@ -13,8 +16,7 @@ export default function Home() {
           Fasal<span className="text-primary">Rakshak</span>
         </h1>
         <p className="text-lg md:text-xl text-zinc-400 max-w-2xl mx-auto font-sans">
-          AI-powered crop loss evidence collection, correlation, and verification
-          platform for transparent insurance claims.
+          {t("Document crop loss and follow each step of the review.", "फ़सल का नुकसान दर्ज करें और जाँच की प्रगति देखें।")}
         </p>
       </div>
 
@@ -30,14 +32,14 @@ export default function Home() {
           </div>
           <div>
             <h2 className="text-2xl font-display font-semibold text-white mb-2">
-              Farmer Portal
+              {t("Farmer Portal", "किसान पोर्टल")}
             </h2>
             <p className="text-zinc-400 font-sans">
-              Report crop damage instantly. Capture geotagged evidence, answer a few questions, and track your claim status.
+              {t("Report crop damage instantly. Capture geotagged evidence, answer a few questions, and track your claim status.", "खेत की फ़ोटो और स्थान के साथ नुकसान दर्ज करें और अपना दावा देखें।")}
             </p>
           </div>
           <div className="mt-auto pt-4 flex items-center text-primary font-medium">
-            Open Reporter App
+            {t("Open Reporter App", "नुकसान दर्ज करें")}
             <ArrowRight size={18} className="ml-2 group-hover:translate-x-1 transition-transform" />
           </div>
         </Link>
@@ -53,14 +55,14 @@ export default function Home() {
           </div>
           <div>
             <h2 className="text-2xl font-display font-semibold text-white mb-2">
-              Official Dashboard
+              {t("Official Dashboard", "अधिकारी डैशबोर्ड")}
             </h2>
             <p className="text-zinc-400 font-sans">
-              Review AI-verified claims. Access computer vision insights, weather correlations, and integrity audits.
+              {t("Review field photos, weather observations and duplicate warnings before recording your decision.", "फ़ोटो, मौसम और दोहराई गई तस्वीरों की जाँच करके निर्णय लें।")}
             </p>
           </div>
           <div className="mt-auto pt-4 flex items-center text-blue-400 font-medium">
-            Open Verification Inbox
+            {t("Open Verification Inbox", "दावे देखें")}
             <ArrowRight size={18} className="ml-2 group-hover:translate-x-1 transition-transform" />
           </div>
         </Link>

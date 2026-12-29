@@ -1,4 +1,5 @@
 "use client";
+import { useText } from "@/app/providers";
 
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -24,6 +25,7 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 export default function FarmerClaimsPage() {
+  const t = useText();
   const [owner, setOwner] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,9 +51,9 @@ export default function FarmerClaimsPage() {
           <Link href="/farmer" className="text-zinc-400 hover:text-white transition-colors">
             <ArrowLeft size={20} />
           </Link>
-          <h1 className="font-display font-semibold text-lg text-primary">My Claims</h1>
+          <h1 className="font-display font-semibold text-lg text-primary">{t("My Claims", "मेरे दावे")}</h1>
         </div>
-        <button onClick={logout}>Sign out</button>
+        <button onClick={logout}>{t("Sign out", "लॉग आउट")}</button>
       </header>
 
       <div className="flex-1 p-6 flex flex-col gap-4 overflow-y-auto">
@@ -139,16 +141,17 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
     onSuccess: ({ blob, filename }) => downloadBlob(blob, filename),
   });
 
+  const t = useText();
   const getStatusDetails = (status: string) => {
     switch (status) {
       case "verified":
-        return { icon: CheckCircle2, color: "text-emerald-500", text: "Approved", bg: "bg-emerald-500/10" };
+        return { icon: CheckCircle2, color: "text-emerald-500", text: t("Approved", "स्वीकृत"), bg: "bg-emerald-500/10" };
       case "rejected":
-        return { icon: XCircle, color: "text-red-500", text: "Rejected", bg: "bg-red-500/10" };
+        return { icon: XCircle, color: "text-red-500", text: t("Rejected", "अस्वीकृत"), bg: "bg-red-500/10" };
       case "more_info_required":
-        return { icon: AlertCircle, color: "text-amber-500", text: "Action Needed", bg: "bg-amber-500/10" };
+        return { icon: AlertCircle, color: "text-amber-500", text: t("Action Needed", "कार्रवाई आवश्यक"), bg: "bg-amber-500/10" };
       default:
-        return { icon: Clock, color: "text-blue-400", text: "Under Review", bg: "bg-blue-400/10" };
+        return { icon: Clock, color: "text-blue-400", text: t("Under Review", "जाँच जारी है"), bg: "bg-blue-400/10" };
     }
   };
 
@@ -211,19 +214,19 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
 
             {/* Step 3: Official Decision */}
             <div className="relative">
-              <div className={`absolute -left-6 top-1 w-6 h-6 rounded-full border-2 flex items-center justify-center bg-card ${claim.status !== 'under_review' ? 'border-primary' : 'border-zinc-700'}`}>
-                {claim.status !== 'under_review' ? (
+              <div className={`absolute -left-6 top-1 w-6 h-6 rounded-full border-2 flex items-center justify-center bg-card ${['verified','rejected','more_info_required'].includes(claim.status) ? 'border-primary' : 'border-zinc-700'}`}>
+                {['verified','rejected','more_info_required'].includes(claim.status) ? (
                   <StatusIcon size={12} className={statusColor} />
                 ) : (
                   <Clock size={12} className="text-zinc-600" />
                 )}
               </div>
               <div>
-                <p className={`text-sm font-medium ${claim.status !== 'under_review' ? 'text-white' : 'text-zinc-500'}`}>Official Verification</p>
-                {claim.status !== 'under_review' ? (
+                <p className={`text-sm font-medium ${['verified','rejected','more_info_required'].includes(claim.status) ? 'text-white' : 'text-zinc-500'}`}>Official Verification</p>
+                {['verified','rejected','more_info_required'].includes(claim.status) ? (
                   <>
                     <p className={`text-xs mt-1 ${statusColor}`}>{getStatusDetails(claim.status).text}</p>
-                    {/* Add remarks if they exist, but we assume they might not for this demo unless specified */}
+                    {claim.review_remarks && <p className="mt-2 text-sm text-zinc-300">{claim.review_remarks}</p>}
                     {CERTIFICATE_ELIGIBLE_STATUSES.has(claim.status) && (
                       <div className="mt-3">
                         <button
