@@ -126,12 +126,13 @@ async def compile_pmfby_batch(
     ]
 
     from app.models.pradhan_notification import PradhanNotification
+    from app.services.notification_dispatch_service import accepts_alerts
     from collections import defaultdict
 
     village_claims_count = defaultdict(int)
 
     for report in reports:
-        if report.farm.village_contact_id:
+        if accepts_alerts(report.farm.village_contact):
             village_claims_count[report.farm.village_contact_id] += 1
 
         db.add(

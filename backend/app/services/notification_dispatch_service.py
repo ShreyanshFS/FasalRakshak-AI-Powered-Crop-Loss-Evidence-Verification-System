@@ -1,34 +1,12 @@
-"""
-Pradhan Notification Dispatch — Phase D (7.4 follow-up).
-
-pmfby_export_service.compile_pmfby_batch() already writes PradhanNotification
-rows (village_contact_id, batch_id, claim_count, message) whenever a PMFBY
-batch export includes claims from a village with a registered contact. Up to
-this point nothing ever sent them — they just sat in the DB. This module is
-the missing delivery step: poll for undispatched rows and publish each
-`message` to the contact's phone via AWS SNS.
-
-Design notes:
-  - Credentials come from boto3's standard chain (env vars / IAM role /
-    ~/.aws/credentials) — never read directly from settings.
-  - `dispatched_at IS NULL` is the dispatch queue. A successful SNS publish
-    sets `dispatched_at`; a permanent failure (e.g. missing/invalid phone)
-    sets `dispatch_error` but leaves `dispatched_at` NULL so it's still
-    visible as outstanding rather than silently disappearing.
-  - Transient failures (network error, SNS throttling) are logged and left
-    untouched entirely — next poll cycle picks them up again naturally,
-    same retry-by-requery pattern already used by
-    weather_monitor_service / draft_claim_service.
-  - `settings.notification_dispatch_enabled = False` short-circuits the
-    actual SNS call and leaves the pending queue untouched.
-"""
+"""Consent-gated SMS. Retry only explicit throttling. Ambiguous sends require manual reconciliation."""
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
 
 import boto3
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.config import Config
+from botocore.exceptions import ClientError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -44,7 +22,8 @@ _sns_client = None
 def _get_sns_client():
     global _sns_client
     if _sns_client is None:
-        _sns_client = boto3.client("sns", region_name=settings.aws_region)
+        _sns_client = boto3.client("sns", region_name=settings.aws_region,
+                                   config=Config(retries={"total_max_attempts": 1}))
     return _sns_client
 
 
@@ -65,38 +44,45 @@ def _normalise_phone(raw_phone: str) -> str | None:
 
     # Rough sanity check: E.164 numbers are max 15 digits after the '+'.
     digit_count = len(candidate) - 1
-    if digit_count < 8 or digit_count > 15:
+    if not (8 <= digit_count <= 15 and candidate.startswith("+") and candidate[1:].isascii()
+            and candidate[1:].isdigit() and candidate[1] != "0"):
         return None
     return candidate
 
 
-async def _dispatch_one(db: AsyncSession, notification: PradhanNotification) -> bool:
-    """
-    Attempts delivery for a single notification. Returns True if it was
-    successfully dispatched (or successfully no-op'd in dispatch-disabled
-    mode) and should be counted; False otherwise. Commits its own state
-    change either way so one bad row can't roll back others in the batch.
-    """
-    contact = notification.village_contact
-    if contact is None or not contact.pradhan_phone:
-        notification.dispatch_error = "Village contact has no phone number on file."
-        await db.commit()
-        logger.warning(
-            "PradhanNotification %s — permanent failure: no phone number "
-            "on village_contact %s.", notification.id, notification.village_contact_id,
-        )
-        return False
+MAX_ATTEMPTS = 3
 
-    phone = _normalise_phone(contact.pradhan_phone)
+
+def accepts_alerts(contact) -> bool:
+    return bool(contact and contact.sms_opt_in and _normalise_phone(contact.pradhan_phone or ""))
+
+
+def _pending():
+    return select(PradhanNotification).where(
+        PradhanNotification.dispatched_at.is_(None),
+        PradhanNotification.dispatch_error.is_(None),
+        PradhanNotification.attempts < MAX_ATTEMPTS,
+    )
+
+
+async def _dispatch_one(db: AsyncSession, notification: PradhanNotification) -> bool:
+    if not settings.notification_dispatch_enabled:
+        return False
+    contact = notification.village_contact
+    if not contact or not contact.sms_opt_in:
+        notification.dispatch_error = "SMS consent missing."
+        await db.commit()
+        return False
+    phone = _normalise_phone(contact.pradhan_phone or "")
     if phone is None:
         notification.dispatch_error = "Invalid village contact number."
         await db.commit()
-        logger.warning("Invalid contact for notification %s", notification.id)
         return False
 
-    if not settings.notification_dispatch_enabled:
-        return False
-
+    # Reserve before contacting SNS so a crash cannot automatically resend an uncertain delivery.
+    notification.attempts += 1
+    notification.dispatch_error = "Unconfirmed delivery. Reconcile before retry."
+    await db.commit()
     try:
         client = _get_sns_client()
         attrs = {
@@ -112,16 +98,15 @@ async def _dispatch_one(db: AsyncSession, notification: PradhanNotification) -> 
             Message=notification.message,
             MessageAttributes=attrs,
         )
-    except (BotoCoreError, ClientError) as exc:
-        # Transient — network/throttling/service error. Leave dispatched_at
-        # and dispatch_error both NULL so it's retried next poll cycle,
-        # same as the weather worker's "leave unprocessed for retry" pattern.
-        logger.warning(
-            "PradhanNotification %s — SNS publish failed (will retry): %s",
-            notification.id, exc,
-        )
+    except ClientError as exc:
+        code = exc.response["Error"]["Code"]
+        if code in {"Throttled", "Throttling", "ThrottlingException"}:
+            notification.dispatch_error = None if notification.attempts < MAX_ATTEMPTS else "Retry limit reached."
+            await db.commit()
+        logger.warning("Notification %s declined by SNS (%s)", notification.id, code)
         return False
 
+    notification.dispatch_error = None
     notification.dispatched_at = datetime.now(UTC)
     await db.commit()
     logger.info("PradhanNotification %s dispatched.", notification.id)
@@ -139,29 +124,19 @@ async def dispatch_pending_notifications(db: AsyncSession) -> int:
     if not settings.notification_dispatch_enabled:
         return 0
 
-    result = await db.execute(
-        select(PradhanNotification)
-        .where(
-            PradhanNotification.dispatched_at.is_(None),
-            PradhanNotification.dispatch_error.is_(None),
-        )
-        .options(selectinload(PradhanNotification.village_contact))
-    )
-    pending = list(result.scalars().all())
-
-    if not pending:
-        return 0
-
+    ids = (await db.scalars(_pending().with_only_columns(PradhanNotification.id))).all()
     dispatched = 0
-    for notification in pending:
+    for notification_id in ids:
         try:
-            if await _dispatch_one(db, notification):
+            notification = await db.scalar(
+                _pending().where(PradhanNotification.id == notification_id)
+                .with_for_update(skip_locked=True)
+                .options(selectinload(PradhanNotification.village_contact))
+                .execution_options(populate_existing=True)
+            )
+            if notification is not None and await _dispatch_one(db, notification):
                 dispatched += 1
         except Exception:
-            logger.exception(
-                "Unexpected error dispatching PradhanNotification %s — "
-                "leaving for retry next cycle.", notification.id,
-            )
+            logger.exception("Notification %s failed. Check delivery state.", notification_id)
             await db.rollback()
-
     return dispatched

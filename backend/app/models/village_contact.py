@@ -20,6 +20,7 @@ class VillageContact(Base):
     state: Mapped[str] = mapped_column(String(100), nullable=False)
     pradhan_name: Mapped[str] = mapped_column(String(100), nullable=False)
     pradhan_phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    sms_opt_in: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
