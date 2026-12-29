@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, Outfit } from "next/font/google";
 import "./globals.css";
 import Providers from "./providers";
+import { OfflineProvider } from "@/components/OfflineProvider";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -30,6 +31,7 @@ export default function RootLayout({
       className={`${inter.variable} ${outfit.variable} h-full antialiased dark`}
     >
       <body className="min-h-full w-full flex flex-col bg-background text-foreground">
+        <OfflineProvider />
         <Providers>{children}</Providers>
       </body>
     </html>

@@ -1,19 +1,30 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw } from "lucide-react";
+import { Suspense, useState, useRef, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw, Satellite } from "lucide-react";
 import Link from "next/link";
-import { api, apiService } from "@/lib/api";
-import { saveOfflineReport, getOfflineReports, removeOfflineReport } from "@/lib/db";
+import { countPendingOfflineClaims } from "@/lib/offline/db";
+import { useOfflineClaimSubmit } from "@/lib/offline/useOfflineClaimSubmit";
 
 export default function FarmerPortal() {
+  return <Suspense fallback={<p>Loading...</p>}><ClaimForm /></Suspense>;
+}
+
+function ClaimForm() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  // Phase 6.4 — set when arriving from a weather-triggered draft claim
+  // (claims/page.tsx's DraftClaimCard links here as /farmer?draft_id=...).
+  const draftId = searchParams.get("draft_id");
+  const { submitClaim, isSubmitting } = useOfflineClaimSubmit();
+
   const [step, setStep] = useState(1);
   const [isLocating, setIsLocating] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingSync, setPendingSync] = useState(0);
   const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+
 
   // Form State
   const [cropType, setCropType] = useState("Wheat");
@@ -23,79 +34,58 @@ export default function FarmerPortal() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
+  // Phase E — optional drone/multispectral capture. Separate from the
+  // required ground photo above; farmer can skip this entirely.
+  const [droneImageFile, setDroneImageFile] = useState<File | null>(null);
+  const [dronePreviewUrl, setDronePreviewUrl] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const droneFileInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshPendingCount = async () => {
+    const count = await countPendingOfflineClaims();
+    setPendingSync(count);
+  };
 
   useEffect(() => {
     // Check initial online status
-    setIsOnline(navigator.onLine);
-    checkPendingSync();
+    const timer = window.setTimeout(() => {
+      setIsOnline(navigator.onLine);
+      void refreshPendingCount();
+      checkAuth();
+    }, 0);
 
     const handleOnline = () => {
       setIsOnline(true);
-      syncOfflineReports();
+      // Actual sync-on-reconnect is handled globally by the Phase 8 sync
+      // engine (registered once in app/layout.tsx via registerSW.ts) —
+      // this page only needs to refresh its own queued-count badge.
+      refreshPendingCount();
     };
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
-    
-    // Auto-login for demo purposes
-    const performAutoLogin = async () => {
-      const DEMO_PHONE = "demo_farmer_001";
-      const DEMO_PASS  = "farmer123";
-      try {
-        console.log("[DIAG] Attempting auto-login with phone:", DEMO_PHONE);
-        const loginResult = await apiService.login(DEMO_PHONE, "farmer", DEMO_PASS);
-        console.log("[DIAG] Login SUCCESS — role:", loginResult.role);
-      } catch (loginErr: any) {
-        const status = loginErr?.response?.status;
-        // 401 = wrong password or user doesn't exist yet — try to register then login
-        // 409 won't appear here (login doesn't return 409), so always attempt registration
-        console.log("[DIAG] Login failed (status:", status, "), attempting registration...");
-        try {
-          await api.post("/auth/register", {
-            name: "Demo Farmer",
-            phone: DEMO_PHONE,
-            password: DEMO_PASS,
-            role: "farmer",
-            language: "en",
-          });
-        } catch (regErr: any) {
-          // 409 = user already exists — that's fine, just proceed to login below
-          if (regErr?.response?.status !== 409) {
-            console.error("[DIAG] Registration failed with unexpected error:", regErr?.response?.status, regErr?.message);
-          } else {
-            console.log("[DIAG] User already exists (409), proceeding to login...");
-          }
-        }
-        // Always attempt login after register (whether 201 or 409)
-        try {
-          const loginResult2 = await apiService.login(DEMO_PHONE, "farmer", DEMO_PASS);
-          console.log("[DIAG] Post-register login SUCCESS — role:", loginResult2.role);
-        } catch (finalErr) {
-          console.error("[DIAG] Login after register FAILED:", finalErr);
-          setAuthError("Could not authenticate. Backend may be unreachable.");
-        }
-      } finally {
-        setAuthReady(true);
-      }
-    };
-    performAutoLogin().then(() => {
-      if (navigator.onLine) {
-        syncOfflineReports();
-      }
-    });
 
+    // Phase 5 — real auth gate. Replaces the old hardcoded demo auto-login.
+    const checkAuth = () => {
+      const token =
+        typeof window !== "undefined" ? window.localStorage.getItem("access_token") : null;
+
+      if (!token) {
+        const redirectTarget = draftId ? `/farmer?draft_id=${draftId}` : "/farmer";
+        router.replace(`/login?redirect=${encodeURIComponent(redirectTarget)}`);
+        return;
+      }
+
+      setAuthReady(true);
+    };
     return () => {
+      clearTimeout(timer);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, []);
-
-  const checkPendingSync = async () => {
-    const offlineReports = await getOfflineReports();
-    setPendingSync(offlineReports.length);
-  };
+  }, [draftId, router]);
 
   const requestLocation = () => {
     setIsLocating(true);
@@ -143,33 +133,18 @@ export default function FarmerPortal() {
     }
   };
 
-  const syncOfflineReports = async () => {
-    if (!navigator.onLine) return;
-    const offlineReports = await getOfflineReports();
-    
-    for (const report of offlineReports) {
-      try {
-        const formData = new FormData();
-        formData.append("crop_type", report.crop_type);
-        formData.append("incident_type", report.incident_type);
-        formData.append("village", report.village);
-        formData.append("district", report.district);
-        formData.append("state", report.state);
-        formData.append("lat", report.lat.toString());
-        formData.append("lng", report.lng.toString());
-        formData.append("incident_time", report.incident_time);
-        
-        // Reconstruct File from ArrayBuffer
-        const file = new File([report.file_buffer], "evidence.jpg", { type: report.file_type });
-        formData.append("file", file);
-
-        await apiService.submitReport(formData);
-        await removeOfflineReport(report.id);
-      } catch (error) {
-        console.error("Failed to sync report:", report.id, error);
-      }
+  const handleDroneImageCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      setDroneImageFile(file);
+      setDronePreviewUrl(URL.createObjectURL(file));
     }
-    checkPendingSync();
+  };
+
+  const clearDroneImage = () => {
+    setDroneImageFile(null);
+    setDronePreviewUrl(null);
+    if (droneFileInputRef.current) droneFileInputRef.current.value = "";
   };
 
   const handleSubmit = async () => {
@@ -177,52 +152,54 @@ export default function FarmerPortal() {
       alert("Location data is missing. Please ensure GPS is enabled.");
       return;
     }
-    setIsSubmitting(true);
 
-    try {
-      const now = new Date().toISOString();
-      const { village, district, state } = geocodeData;
+    const { village, district, state } = geocodeData;
+    const now = new Date().toISOString();
 
-      if (isOnline) {
-        const formData = new FormData();
-        formData.append("crop_type", cropType);
-        formData.append("incident_type", incidentType);
-        formData.append("village", village);
-        formData.append("district", district);
-        formData.append("state", state);
-        formData.append("lat", location.lat.toString());
-        formData.append("lng", location.lng.toString());
-        formData.append("incident_time", now);
-        formData.append("file", imageFile);
+    const outcome = await submitClaim({
+      cropType,
+      incidentType,
+      village,
+      district,
+      state,
+      lat: location.lat,
+      lng: location.lng,
+      incidentTime: now,
+      description: "",
+      draftId,
+      photo: imageFile,
+      photoName: imageFile.name || "evidence.jpg",
+      // Phase E — optional, undefined/null if farmer skipped drone capture.
+      // NOTE: only reaches the backend on the ONLINE submit path today —
+      // see the header comment in useOfflineClaimSubmit.ts for the
+      // known offline-queue gap.
+      droneImage: droneImageFile,
+      droneImageName: droneImageFile?.name || "drone.jpg",
+    });
 
-        await apiService.submitReport(formData);
-      } else {
-        // Save to IndexedDB
-        const buffer = await imageFile.arrayBuffer();
-        await saveOfflineReport({
-          id: crypto.randomUUID(),
-          crop_type: cropType,
-          incident_type: incidentType,
-          village, district, state,
-          lat: location.lat,
-          lng: location.lng,
-          incident_time: now,
-          description: "",
-          file_buffer: buffer,
-          file_type: imageFile.type,
-          timestamp: Date.now()
-        });
-        checkPendingSync();
-      }
-
-      setStep(3);
-    } catch (error) {
-      console.error(error);
-      alert("An error occurred while submitting the report.");
-    } finally {
-      setIsSubmitting(false);
+    if (outcome.status === "error") {
+      alert(outcome.message);
+      return;
     }
+
+    // "submitted" (sent immediately) and "queued" (saved for background
+    // sync) both land the farmer on the same confirmation step — isOnline
+    // still drives which message they see there.
+    if (outcome.status === "queued") {
+      refreshPendingCount();
+    }
+    setStep(3);
   };
+
+  if (!authReady) {
+    return (
+      <main className="min-h-screen bg-background flex items-center justify-center">
+        <p className="text-zinc-400 text-sm">
+          Checking session...
+        </p>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-background flex flex-col w-full md:max-w-7xl mx-auto border-x border-border shadow-2xl relative">
@@ -250,6 +227,13 @@ export default function FarmerPortal() {
         <h2 className="text-2xl font-display font-bold text-white">
           Report Crop Loss
         </h2>
+
+        {draftId && (
+          <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 text-sm">
+            <AlertCircle size={16} />
+            Confirming a weather-detected draft claim — add your photo and GPS to submit it.
+          </div>
+        )}
 
         {step === 1 && (
           <div className="space-y-6 flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4">
@@ -286,7 +270,7 @@ export default function FarmerPortal() {
             
             <button 
               type="button"
-              onClick={() => { console.log("[DIAG] Next Step clicked — current step:", step); setStep(2); }}
+              onClick={() => setStep(2)}
               className="mt-auto w-full bg-primary hover:bg-emerald-400 text-primary-foreground font-semibold py-4 rounded-xl transition-colors"
             >
               Next Step
@@ -325,6 +309,42 @@ export default function FarmerPortal() {
                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <p className="text-white font-medium flex items-center gap-2"><Camera size={18}/> Retake Photo</p>
                 </div>
+              </div>
+            )}
+
+            {/* Phase E — optional drone/multispectral capture. Entirely
+                skippable; ground photo above remains the only required one. */}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              ref={droneFileInputRef}
+              onChange={handleDroneImageCapture}
+            />
+
+            {!dronePreviewUrl ? (
+              <button
+                type="button"
+                onClick={() => droneFileInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-zinc-700 hover:border-primary/50 transition-colors text-sm text-zinc-400 hover:text-zinc-200"
+              >
+                <Satellite size={16} />
+                Add drone / multispectral photo (optional)
+              </button>
+            ) : (
+              <div className="relative h-40 rounded-xl overflow-hidden border border-border group">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={dronePreviewUrl} alt="Drone evidence" className="w-full h-full object-cover" />
+                <div className="absolute top-2 left-2 flex items-center gap-1 text-xs bg-black/60 text-white px-2 py-1 rounded-full">
+                  <Satellite size={12} /> Drone photo attached
+                </div>
+                <button
+                  type="button"
+                  onClick={clearDroneImage}
+                  className="absolute top-2 right-2 text-xs bg-black/60 hover:bg-black/80 text-white px-2 py-1 rounded-full transition-colors"
+                >
+                  Remove
+                </button>
               </div>
             )}
 
@@ -390,6 +410,8 @@ export default function FarmerPortal() {
                 setStep(1);
                 setImageFile(null);
                 setPreviewUrl(null);
+                setDroneImageFile(null);
+                setDronePreviewUrl(null);
               }}
               className="mt-8 w-full bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-4 rounded-xl transition-colors"
             >
