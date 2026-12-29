@@ -1,91 +1,76 @@
-<div align="center">
+# FasalRakshak (फ़सल रक्षक)
 
-  # 🌾 FasalRakshak (फसल रक्षक)
-  ### **AI-Powered Crop Loss Evidence & Verification System**
+## Current MVP
 
-  <p align="center">
-    <strong>Smart India Hackathon (SIH) 2026 Baseline Architecture</strong>
-  </p>
+Farmers submit geotagged crop photos and incident details. Officials check photo quality, perceptual duplicates, GPS consistency and available Open-Meteo observations. Each decision requires an official. The evidence score helps prioritize review. It does not estimate loss or guarantee insurance eligibility. The untrained MobileNet head is disabled. Missing weather is shown as unavailable. No live SMS or automatic weather drafts are enabled by default.
 
-  <!-- Badges -->
-  <p align="center">
-    <a href="https://sih.gov.in"><img src="https://img.shields.io/badge/SIH-2026-emerald?style=for-the-badge&logo=gov.in&logoColor=white" alt="SIH 2026" /></a>
-    <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" /></a>
-    <a href="https://fastapi.tiangolo.com"><img src="https://img.shields.io/badge/FastAPI-0.110-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
-    <a href="https://nextjs.org"><img src="https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js" /></a>
-    <a href="https://postgresql.org"><img src="https://img.shields.io/badge/PostgreSQL-16%20%2B%20PostGIS-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL" /></a>
-    <a href="https://pytorch.org"><img src="https://img.shields.io/badge/PyTorch-Vision-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch" /></a>
-  </p>
+The app uses Next.js 16, React 19, TypeScript, FastAPI, SQLAlchemy, PostgreSQL 16 with PostGIS and pgvector, Redis Streams, and private MinIO storage. The API process also runs the consumer. Start one API instance for this demo. The development specifications below describe longer-term goals.
 
-  <p align="center">
-    <a href="#-the-problem">Problem</a> •
-    <a href="#-the-solution">Solution</a> •
-    <a href="#-architecture--tech-stack">Architecture</a> •
-    <a href="#-pre-coding-documentation-navigation">Documentation Map</a> •
-    <a href="#-license">License</a>
-  </p>
+## Local demonstration on Windows
 
-  ---
-</div>
+For this existing checkout the isolated stack is called `fasalmvp`. It has its own ignored `backend/.env.local`, private bucket and ports 15432, 16379, 19000 and 19001. The original `backend/.env` and original volumes remain separate. Open PowerShell at the project root with Docker Desktop running. Use a fresh shell if Docker is absent from PATH.
 
-## 📌 Executive Summary
+On a **new checkout only**, install the prerequisites after approval. Use Node 24, Python 3.12 or newer and Docker Compose. The tested environment was Python 3.14.6 and Node 24.14.0. The root requirements list is incomplete. Use the backend package and the frontend lockfile.
 
-**FasalRakshak** is an AI-powered crop loss evidence collection, meteorological correlation, and claim verification platform.
-
-It addresses the critical operational gap between smallholder farmers reporting crop damage under insurance programs (such as PMFBY) and insurance claim inspectors tasked with verifying loss claims accurately.
-
-Rather than replacing government or insurance infrastructure, **FasalRakshak acts as an intelligent evidence verification layer** that accelerates genuine claim processing while filtering out fraudulent, duplicated, or mislocated submissions.
-
----
-
-## ⚡ The Problem
-
-| Pain Point | Current Challenge | FasalRakshak Solution |
-| :--- | :--- | :--- |
-| **Delayed Approvals** | Traditional manual field inspections take weeks/months. | Automated AI evidence confidence score generated in seconds. |
-| **Evidence Tampering** | Reused photos, altered timestamps, and fake GPS tags. | OpenCV blur detection + `pHash` perceptual duplicate search + EXIF audit. |
-| **Single-Photo Bias** | Claims decided solely on isolated photos without context. | Multi-modal correlation combining weather events, location, and crop CV models. |
-
----
-
-## 🚀 Key Pillars & Features
-
-- 📸 **Guided Geotagged Capture (Farmer PWA)**: Captures loss photos along with verified device metadata (GPS latitude/longitude, timestamp) with offline queueing support.
-- 🔬 **Computer Vision Loss Assessment**: MobileNet/ResNet models evaluate crop type, damage pattern (inundation, lodging, scorching, pest infestation), and loss severity percentage.
-- 🛡️ **Perceptual Image Duplicate Audit**: 64-bit `pHash` perceptual hashing detects identical or similar photos resubmitted across different farms or dates.
-- 🌤️ **Geospatial Weather Correlation**: Cross-references reported loss time/location with localized meteorological data (rainfall, storm, hail, temperature) using the Open-Meteo API.
-- 📊 **Official Verification Workspace**: Inspector GIS dashboard with unified score breakdowns (Quality + Vision + Weather + Integrity Audit) to approve, reject, or request field audits in one click.
-
----
-
-## 🏗️ Architecture & Tech Stack
-
-```
-[ Farmer Mobile PWA ] <---> [ FastAPI REST API ] <---> [ PostgreSQL / PostGIS ]
-                                   |                         | (pgvector)
-[ Official Dashboard ] <----------+                         +---> [ MinIO / S3 ]
-                                   |
-                           [ Redis Streams ]
-                                   |
-                  +----------------+----------------+
-                  |                                 |
-         [ AI Vision Worker ]             [ Weather & Anomaly Worker ]
-         (PyTorch / OpenCV)               (Open-Meteo / Rules Engine)
+```powershell
+py -m venv backend/venv
+backend/venv/Scripts/python.exe -m pip install -e "./backend[dev]"
+npm.cmd --prefix frontend ci
+backend/venv/Scripts/python.exe backend/scripts/local_demo.py init
 ```
 
-<div align="center">
+Start the local infrastructure and backend. Run the interactive admin command once to create your own account. Never put its password on the command line.
 
-| Component | Technology | Role |
-| :--- | :--- | :--- |
-| **Frontend** | `Next.js 14` `TypeScript` `Tailwind CSS` | Unified Web App (Farmer PWA + Inspector Dashboard) |
-| **Backend API** | `Python 3.12` `FastAPI` `SQLAlchemy` | Async REST endpoints, presigned S3 URLs, auth |
-| **Database** | `PostgreSQL 16` `PostGIS 3.4` `pgvector` | Spatial geometries & perceptual hash similarity |
-| **Queue & Broker** | `Redis 7 Streams` | Event bus for background AI inference workers |
-| **AI / Vision** | `PyTorch` `OpenCV` `ImageHash` | Image quality, crop classification, duplicate audit |
+```powershell
+docker compose --env-file backend/.env.local -f backend/docker-compose.yml -p fasalmvp up -d --wait
+backend/venv/Scripts/python.exe backend/scripts/local_demo.py migrate
+backend/venv/Scripts/python.exe backend/scripts/local_demo.py admin
+backend/venv/Scripts/python.exe backend/scripts/local_demo.py api
+```
 
-</div>
+In another PowerShell window at the root, run the frontend. The build needs Google Fonts access. For an already built checkout, start with the last command.
 
----
+```powershell
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run build
+npm.cmd --prefix frontend run start -- --hostname 127.0.0.1
+```
+
+Open [the app](http://localhost:3000), [readiness](http://127.0.0.1:8000/ready) and [API documentation](http://127.0.0.1:8000/docs). Public registration creates farmers. Sign in as the administrator via `POST /api/auth/login`. Use that access token as a Bearer credential on `POST /api/auth/admin/users` with name, phone, password, language and role `official`. The official can then sign in. Never paste tokens into support logs. For an interview, use separate browser profiles for the farmer and the official.
+
+Submit a permitted field photo with the actual date, GPS and settlement details. After a first online visit, try offline submission. Reopen the app under the same farmer account when online. The official records a decision. Rejections need a reason. A verified claim allows the farmer to download supporting documentation. Admin batch export records an audit entry and excludes previously exported reports. It does not send a claim externally.
+
+## Verification and recovery
+
+Stop the demo API before running integration tests so there is only one consumer. The tests write accounts and reports to the isolated demonstration stack. They require permitted real photos larger than the threshold in `backend/tests/helpers/demo_images.py` under `evidence/` in `mvp-evidence`. On a new installation, start the API once to initialize the bucket and use the local MinIO console at `http://127.0.0.1:19001` to supply two photos. Never use a production bucket. The configured suite includes invalid files, concurrent retries, duplicate message delivery, authorization, PDF, spreadsheet and admin export checks.
+
+```powershell
+backend/venv/Scripts/python.exe backend/scripts/local_demo.py test
+docker compose --env-file backend/.env.local -f backend/docker-compose.yml -p fasalmvp ps
+```
+
+A 503 from `/ready` identifies the missing dependency. Confirm the corresponding container, mapped port, credential and bucket. A 401 after session expiry requires the original farmer to sign in again. Keep browser storage intact until queued photos finish uploading. For a clean shutdown, stop the API and frontend with Ctrl+C and use `docker compose --env-file backend/.env.local -f backend/docker-compose.yml -p fasalmvp stop`. Preserve volumes.
+
+## Owner-operated deployment
+
+1. Recheck [free VM availability](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and [frontend plan terms](https://vercel.com/docs/plans/hobby). Validate Arm image support, disk quota and HTTPS before proceeding. Keep the local demo if any resource incurs costs. Free web services that sleep cannot ensure uninterrupted processing.
+2. On a fresh compatible Linux host, install Docker with Compose, Python and a virtual environment. Transfer the reviewed source without local secrets, caches or test data. In `backend/` copy `../.env.example` to a new `.env` only if it does not exist. Fill all blank credentials with independent private URL-safe values, at least 32 random bytes each. The example builds the database and Redis URLs using dotenv interpolation. For external environment managers set their complete URLs directly.
+3. Set `APP_ENV=production`, `CORS_ORIGINS` to the exact HTTPS frontend origins separated by commas, `MINIO_PUBLIC_ENDPOINT` to the public storage hostname without a scheme and `MINIO_PUBLIC_SECURE=true`. Set `MINIO_REGION` to match the bucket. Keep the SMS and weather monitoring switches false. The host API connects to loopback. Permit only HTTPS through a reverse proxy to the API and MinIO S3 endpoint, preserving the original signed Host header and path. Keep database, Redis and MinIO console private. Allow multipart uploads up to the two configured image limits plus form overhead. Use HTTPS for mobile camera, location and service workers.
+4. Run these commands inside `backend/` on a fresh host. Keep the API under a process supervisor. Run migrations before starting the service.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+docker compose --env-file .env -p fasalproduction up -d --wait
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m scripts.bootstrap_admin
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+5. Set the frontend project root to `frontend`, framework to Next.js and `NEXT_PUBLIC_API_URL=https://YOUR-API-HOST/api` before building. Use `npm ci` and `npm run build`. A changed public URL requires a rebuild. Only public settings belong in the frontend.
+6. Check the public readiness URL, login, allowed and forbidden origins, actual photo access, queue replay, review and PDF. Verify backups of both PostgreSQL and the private bucket by restoring them to isolated storage. Rehearse upgrades there before applying them to an existing database. Do not point this stack at an unversioned database without reconciling its schema. If a release fails, pause submissions, preserve new records, and restore the last compatible app version and matched database and object snapshots as needed.
+
+The root `.env.example` and `frontend/.env.example` list deployment settings. Additional optional limits and thresholds are defined in `backend/app/config.py`. Keep credentials out of Git. Review retention, consent, shared device access and recovery with the pilot organizer before handling real participant data.
 
 ## 📂 Pre-Coding Documentation Navigation
 
