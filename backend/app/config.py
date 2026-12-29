@@ -21,6 +21,11 @@ class Settings(BaseSettings):
             raise ValueError("Use a private APP_SECRET_KEY of at least 32 characters")
         return self
 
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    weather_monitor_enabled: bool = False
+    minio_public_endpoint: str | None = None
+    minio_region: str = "us-east-1"
+    minio_public_secure: bool = True
     app_algorithm: str = "HS256"
 
     # CHANGED: 1440 (24h) -> 30 minutes. Access tokens should be short-lived.

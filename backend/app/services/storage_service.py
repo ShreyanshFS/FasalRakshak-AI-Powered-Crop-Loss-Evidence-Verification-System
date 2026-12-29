@@ -46,6 +46,14 @@ def generate_presigned_put_url(object_name: str) -> str:
 def generate_presigned_get_url(object_name: str) -> str:
     """Returns a presigned GET URL for viewing stored evidence."""
     client = _get_client()
+    if settings.minio_public_endpoint:
+        client = Minio(
+            endpoint=settings.minio_public_endpoint,
+            access_key=settings.minio_access_key,
+            secret_key=settings.minio_secret_key,
+            secure=settings.minio_public_secure,
+            region=settings.minio_region,
+        )
     return client.presigned_get_object(
         bucket_name=settings.minio_bucket_name,
         object_name=object_name,

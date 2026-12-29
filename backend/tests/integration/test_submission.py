@@ -40,6 +40,13 @@ async def test_retry_and_certificate(client, db_session):
     assert second.json()["data"]["id"] == rid
     report = await _wait_for_ai_processing(client, official["Authorization"].split()[1], rid)
     assert report["status"] == "under_review"
+    # Redeliver the actual stream payload, as after a crash before acknowledgement.
+    from app.services.redis_client import get_redis_client
+    from app.workers.consumer import _process_message
+    redis = get_redis_client()
+    messages = await redis.xrevrange(settings.redis_stream_name, count=100)
+    mid, fields = next((mid, fields) for mid, fields in messages if fields["loss_report_id"] == rid)
+    await _process_message(redis, mid.encode(), {k.encode(): v.encode() for k, v in fields.items()})
     assert await db_session.scalar(select(func.count()).select_from(Evidence)
                                    .filter_by(loss_report_id=uuid.UUID(rid))) == 1
     url = f"/api/reports/{rid}/certificate"
@@ -70,3 +77,13 @@ async def test_retry_and_certificate(client, db_session):
     assert repeated.json()["data"]["claim_count"] == 0
     history = await client.get("/api/reports/me", headers=farmer)
     assert history.json()["data"][0]["review_remarks"] == "Reviewed by official"
+
+
+async def test_health_and_cors(client):
+    assert (await client.get("/")).status_code == 200
+    assert (await client.get("/ready")).json()["ready"]
+    for origin, expected in [(settings.cors_origins.split(",")[0], 200), ("https://untrusted.invalid", 400)]:
+        result = await client.options("/api/reports", headers={
+            "Origin": origin, "Access-Control-Request-Method": "GET",
+        })
+        assert result.status_code == expected

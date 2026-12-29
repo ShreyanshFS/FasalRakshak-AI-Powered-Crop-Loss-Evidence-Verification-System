@@ -72,25 +72,18 @@ async def lifespan(app: FastAPI):
     consumer_task = asyncio.create_task(run_consumer("worker-1"))
     logger.info("Redis Stream consumer started.")
 
-    # 4. Launch proactive weather monitor as background task — Phase 6 Task 1
-    weather_monitor_task = asyncio.create_task(run_weather_monitor())
-    logger.info("Weather monitor started.")
+    tasks = [consumer_task]
+    if settings.weather_monitor_enabled:
+        tasks.append(asyncio.create_task(run_weather_monitor()))
+    if settings.notification_dispatch_enabled:
+        tasks.append(asyncio.create_task(run_notification_dispatch()))
 
-    # 5. Launch Pradhan notification dispatch as background task — Phase D.3
-    notification_dispatch_task = asyncio.create_task(run_notification_dispatch())
-    logger.info("Notification dispatch worker started.")
-
-    yield
-
-    # Shutdown
-    consumer_task.cancel()
-    weather_monitor_task.cancel()
-    notification_dispatch_task.cancel()
-    for task in (consumer_task, weather_monitor_task, notification_dispatch_task):
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     logger.info("FasalRakshak API shut down cleanly.")
 
 
@@ -113,7 +106,7 @@ app.add_middleware(GlobalRateLimitMiddleware)
 # ── CORS — allow Next.js frontend (dev + prod) ───────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

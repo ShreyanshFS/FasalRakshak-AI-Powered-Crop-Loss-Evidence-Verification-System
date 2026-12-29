@@ -78,7 +78,7 @@ async def _dispatch_one(db: AsyncSession, notification: PradhanNotification) -> 
     change either way so one bad row can't roll back others in the batch.
     """
     contact = notification.village_contact
-    if contact is None or not getattr(contact, "phone", None):
+    if contact is None or not contact.pradhan_phone:
         notification.dispatch_error = "Village contact has no phone number on file."
         await db.commit()
         logger.warning(
@@ -87,14 +87,11 @@ async def _dispatch_one(db: AsyncSession, notification: PradhanNotification) -> 
         )
         return False
 
-    phone = _normalise_phone(contact.phone)
+    phone = _normalise_phone(contact.pradhan_phone)
     if phone is None:
-        notification.dispatch_error = f"Unparseable phone number: '{contact.phone}'."
+        notification.dispatch_error = "Invalid village contact number."
         await db.commit()
-        logger.warning(
-            "PradhanNotification %s — permanent failure: unparseable phone "
-            "'%s' on village_contact %s.", notification.id, contact.phone, notification.village_contact_id,
-        )
+        logger.warning("Invalid contact for notification %s", notification.id)
         return False
 
     if not settings.notification_dispatch_enabled:
@@ -127,7 +124,7 @@ async def _dispatch_one(db: AsyncSession, notification: PradhanNotification) -> 
 
     notification.dispatched_at = datetime.now(UTC)
     await db.commit()
-    logger.info("PradhanNotification %s dispatched to %s.", notification.id, phone)
+    logger.info("PradhanNotification %s dispatched.", notification.id)
     return True
 
 
