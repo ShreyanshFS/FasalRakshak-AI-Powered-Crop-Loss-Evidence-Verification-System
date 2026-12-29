@@ -51,6 +51,20 @@ docker compose --env-file backend/.env.local -f backend/docker-compose.yml -p fa
 
 A 503 from `/ready` identifies the missing dependency. Confirm the corresponding container, mapped port, credential and bucket. A 401 after session expiry requires the original farmer to sign in again. Keep browser storage intact until queued photos finish uploading. For a clean shutdown, stop the API and frontend with Ctrl+C and use `docker compose --env-file backend/.env.local -f backend/docker-compose.yml -p fasalmvp stop`. Preserve volumes.
 
+## What the local demo verifies
+
+A weather draft stays private to its farmer until submission. Confirmation updates the existing record, including when the same queued upload is retried. During a demonstration use the ordinary farmer form unless you have a genuine regional event. The scheduled monitor remains off.
+
+An optional RGB photo can provide a visible-band vegetation estimate (VARI). It appears separately on review and export. Missing readings remain empty. Historical NDVI fields of uncertain origin are excluded from review. No multispectral claim has been validated. See the [public data audit](DATASET_AUDIT.md) for the scope of the available wheat labels.
+
+Village contacts start opted out. The application checks consent at batch creation and again at dispatch. Keep SMS disabled. A provider throttle can lead to at most three total attempts. An uncertain delivery requires manual reconciliation. A live send and official PMFBY handoff both require separate approval.
+
+### Local resource sample
+
+A small Edge rehearsal used about 187 MiB for the API worker, 89 MiB for Next.js, 52 MiB for PostgreSQL, 5 MiB for Redis and 81 MiB for MinIO. PostgreSQL used about 20 MiB of disk. A sample of 36 objects totaled 2.27 MiB. These readings exclude the OS, build peaks, Docker VM, image layers and backups. Size storage from expected photo sizes and retention. Measure again with representative traffic before opening a pilot.
+
+For a ₹0 interview demo, use the local setup above. [Vercel Hobby terms](https://vercel.com/legal/terms) limit use to personal or noncommercial projects. [Oracle Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) lists an Arm allocation equivalent to 2 OCPUs and 12 GB memory and 200 GB combined boot and block storage. The measured small demo fits that memory allowance on paper. Capacity, Arm compatibility, HTTPS routing and recovery still need testing on the chosen host.
+
 ## Owner-operated deployment
 
 1. Recheck [free VM availability](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and [frontend plan terms](https://vercel.com/docs/plans/hobby). Validate Arm image support, disk quota and HTTPS before proceeding. Keep the local demo if any resource incurs costs. Free web services that sleep cannot ensure uninterrupted processing.

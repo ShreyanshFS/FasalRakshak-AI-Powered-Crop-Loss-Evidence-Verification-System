@@ -1,6 +1,6 @@
 # FasalRakshak delivery plan
 
-**Approved · local implementation in progress · ₹0 initial budget**
+**Approved · local MVP verified · ₹0 initial budget**
 
 Target a working MVP by **12 January 2027**, assuming prompt approval and access to local infrastructure. Use the same workflow for interview demonstrations and a supervised pilot. Training a new classifier is outside the two-week critical path. A real pilot has additional pilot safeguards.
 
@@ -29,7 +29,7 @@ Baseline 11c13cc on feature/mvp-readiness from 23d69b0. Original counts reproduc
 
 ## P1 · Days 5–10 · Complete the claim workflow
 
-- [ ] **11. Verify uploads.** Exercise the production endpoint with authorized photos, invalid files, oversize uploads, missing GPS and EXIF discrepancies. Verify valid evidence is private, invalid input creates no claim and location discrepancies are visible to reviewers.
+- [x] **11. Verify uploads.** Exercise the production endpoint with authorized photos, invalid files, oversize uploads, missing GPS and EXIF discrepancies. Verify valid evidence is private, invalid input creates no claim and location discrepancies are visible to reviewers.
 - [x] **12. Make retries safe.** Persist a per-farmer submission ID across online and offline retries. Verify a timeout followed by replay creates one claim and one evidence record, including concurrent requests.
 - [x] **13. Recover interrupted processing.** Make committed reports recoverable when Redis publication fails. Verify a worker restart and repeated delivery produce one completed assessment without losing the report.
 - [x] **14. Protect shared devices.** Scope queued photos and claims to their owner. Keep private API responses and evidence out of shared service-worker caches. Isolate legacy records with unknown ownership. Verify a second account cannot view or upload the first account's evidence offline or online.
@@ -38,15 +38,15 @@ Baseline 11c13cc on feature/mvp-readiness from 23d69b0. Original counts reproduc
 - [x] **17. Complete official review.** Verify the list, GIS clusters, evidence links, remarks and status history against stored reports. Confirm rejected claims show the reason and unauthorized status changes fail.
 - [x] **18. Verify certificates.** Check PDF contents against the approved report. Confirm another farmer and an unapproved claim cannot obtain a certificate. Clearly identify the issuer and avoid implying insurer authorization.
 - [x] **19. Align exports.** Reconcile the dashboard batch request with backend report export, preserving their distinct formats and permissions. Verify authorized filters and row counts, deny unauthorized access and label unsupported handoffs clearly.
-- [ ] **20. Refine the existing green mobile interface.** Cover English and Hindi for the core journey, including errors and sync messages. Verify at 360 px and desktop widths, with keyboard navigation and denied camera or location permissions.
+- [x] **20. Refine the existing green mobile interface.** Cover English and Hindi for the core journey, including errors and sync messages. Verify at 360 px and desktop widths, with keyboard navigation and denied camera or location permissions.
 
 ## P1 · Days 11–14 · Release checks and handoff
 
 - [x] **21. Configure deployment URLs.** Use a shared API base for the client and both upload paths. Configure allowed origins and public signed evidence URLs. Verify a non-local HTTPS origin works, unknown origins fail and browser requests contain no hardcoded localhost destination.
 - [x] **22. Resolve lint and build failures.** Run npm run lint, TypeScript with no emit and npm run build from frontend. Verify a fresh production start serves login, registration, farmer history and dashboard routes.
-- [ ] **23. Run regression checks.** Run the complete configured pytest suite with services available, review standalone scripts before isolated execution, and exercise the demo acceptance test on mobile and desktop. Record failures, skips, commands and results. Verify no unexplained skips or failing checks remain.
+- [x] **23. Run regression checks.** Run the complete configured pytest suite with services available, review standalone scripts before isolated execution, and exercise the demo acceptance test on mobile and desktop. Record failures, skips, commands and results. Verify no unexplained skips or failing checks remain.
 - [x] **24. Prepare deployment documentation.** Correct the existing .env.example, document frontend and backend variable names, required values, secret handling and disabled features. Update README versions, exact tested commands, troubleshooting, backup, restore and rollback. Verify setup from a clean checkout without private files.
-- [ ] **25. Rehearse the release.** Run the local deployment sequence below. Record memory and storage needs, compare with free hosting, and prepare an interview walkthrough. Verify a restart preserves reports, private images and queued jobs. Record cloud checks separately until the owner deploys.
+- [x] **25. Rehearse the release.** Run the local deployment sequence below. Record memory and storage needs, compare with free hosting, and prepare an interview walkthrough. Verify a restart preserves reports, private images and queued jobs. Record cloud checks separately until the owner deploys.
 
 If infrastructure delays threaten the target, flag the schedule risk early. Keep privacy, human review and the full claim workflow mandatory. Discuss scope changes before moving any MVP item.
 
@@ -75,9 +75,9 @@ These are planned steps. Task 24 will supply commands verified against the finis
 
 - [ ] **26. Pilot safeguards.** Before accepting real participant data, agree on consent, access, retention, recovery, support and disputed decisions with the pilot organizer. Verify a supervised walkthrough, cross-account isolation and restoration of database and evidence together.
 - [ ] **27. Train a crop-damage classifier.** Confirm dataset rights and labels, separate farms across train and evaluation sets, train within approved resources and version the checkpoint. Report held-out per-class metrics, confusion matrix and limits before enabling advisory predictions. Retain human review.
-- [ ] **28. Confirm weather drafts.** Connect weather-event matching to farmer confirmation. Verify correct farm ownership, one draft per event and no duplicate report on confirmation.
+- [x] **28. Confirm weather drafts.** Connect weather-event matching to farmer confirmation. Verify correct farm ownership, one draft per event and no duplicate report on confirmation.
 - [ ] **29. Validate drone analysis.** Distinguish RGB proxies from genuine multispectral measurements throughout storage, review and exports. Verify known imagery and missing-band behavior.
-- [ ] **30. Validate village alerts.** Check opt-in, recipient selection, retry limits and duplicate suppression without sending SMS. Require explicit paid-service and sending permission before any live test.
+- [x] **30. Validate village alerts.** Check opt-in, recipient selection, retry limits and duplicate suppression without sending SMS. Require explicit paid-service and sending permission before any live test.
 - [ ] **31. Complete advanced PMFBY handoff.** Confirm the recipient's required format and authorization. Validate the exported file against that specification before any external transfer.
 
 ## Verification log
@@ -104,10 +104,20 @@ These are planned steps. Task 24 will supply commands verified against the finis
 - 71bd264 removed the assumed one-acre measurement. Newly reported farms without measurements retain a null value, and the PDF says ?Not provided?. Historical user records were untouched. Indian incident dates are used for weather queries.
 - 884a382 provides the local runner, environment templates and operator instructions. A clean Git archive passed all 19 tests using the existing virtual environment and isolated services. Alembic upgraded a fresh database through 003_optional_area, and a second upgrade did nothing. Environment interpolation was verified without storing secrets in Git.
 - Headless Edge at 360 px rendered sign-in and farmer capture with no horizontal overflow. The Hindi control changed the document language. A permitted local photo was queued directly in IndexedDB, remained hidden on a different account and synced once on return to the original farmer. This checks the queue independently of device camera access.
-- Both approved demo photos lack GPS EXIF. The application recorded missing GPS. Validation of a real geotag mismatch remains open.
+- Both approved demo photos lack GPS EXIF. The application recorded missing GPS. A separate GPS fixture was checked below.
 - Keep the public pilot closed until the pilot safeguards are agreed and field-tested. No automatic decisions, external handoff, live SMS or paid services were used.
 
 - Offline reload passed in Edge. The queued upload remained private across account changes, recovered once online and produced exactly one claim. The desktop landing page fit at 1366 px. Physical camera and GPS permission behavior still needs a phone check.
 - Restarted only the fasalmvp Compose project. All three services became healthy. Counts before and after were 22 reports, 22 evidence rows and 22 Redis stream entries. The latest MinIO photo remained readable at 63,380 bytes. No classifier assessments were created.
 - Interview walkthrough: sign in as a farmer, show the local queue, switch to the official profile, explain the quality and duplicate flags, record a decision, then open the farmer history and verified PDF. Explain that the submission key prevents duplicate claims and the database retains unfinished processing work across broker failures.
-- Remaining release work includes a permitted geotagged photo test, full language and physical device review, manual test script review, target-host sizing and live deployment checks. Hosting and the final deployment remain with the project owner.
+
+### Latest verification, 29–30 December 2026
+
+- 6f6b3b9 exercised a [GPS-tagged JPEG](https://github.com/ianare/exif-samples/tree/master/jpg/gps) with the same coordinates and then 5,693.511 km away. The official saw the critical mismatch. The unsigned fetch returned 403 and the signed download matched the file. Private evidence, oversized and invalid input, and missing GPS were checked separately.
+- fe07210 processed one regional event from the [Ludhiana archive](https://archive-api.open-meteo.com/v1/archive?latitude=30.901&longitude=75.8573&start_date=2025-06-01&end_date=2025-09-30&daily=rain_sum,temperature_2m_max,wind_speed_10m_max&timezone=auto). The test used the 75.6 mm daily rainfall reading on 3 September 2025. The draft stayed out of review and GIS until confirmed. Another farmer received 404, the same retry returned the original ID, a new submission key received 409 and GIS counted each claim once.
+- 09330e8 checked opt-in, disabled dispatch, uniqueness per batch and contact, retry limits and suppression after uncertain delivery. No SMS was sent.
+- 20ae712 used the second permitted RGB photo as input for the optional image path in an isolated weather database. Review, CSV and Excel agreed on VARI. A grayscale copy was rejected and NDVI remained null. Task 29 stays open for a real multispectral sample.
+- 6803595 ran both standalone database checks on the isolated stack. The spatial diagnostic now checks a specific farm inside and outside the radius without inserting a weather event. The two shell scripts assume a live target and temporary files. Their cases were exercised directly through pytest against the isolated API, including identifier-specific lockout and the description length limit. The shell scripts themselves were reviewed only.
+- The [dataset audit](DATASET_AUDIT.md) covers license and label suitability only, per owner instruction. Tasks 26, 27, 29 and 31 await organizer requirements, training scope, imagery and the official template respectively.
+- 5aaf718 and 5c60edd passed TypeScript, ESLint with zero warnings and the production Next.js build. Edge passed at 360 and 1366 px. It exercised Hindi switching, keyboard focus, denied camera with a gallery fallback, GPS refusal, offline reload, owner isolation and one sync. The reviewer searched by claim ID, selected by keyboard and approved the test record at mobile width. The farmer expanded history and downloaded a PDF with a valid file signature. Initial browser checks needed the correct permission context and expanded details. Physical device sensors and a native photo picker still need a phone rehearsal.
+- Ran the README test command on migration 006_rgb_vari. All 21 configured tests passed in 48.86 seconds, with no skips. The stack also passed fresh migration, readiness and the prior restart check. See README for measured memory and storage, free hosting conditions and the owner deployment sequence. Local results do not establish public reachability, a tested cloud restore or pilot readiness.
