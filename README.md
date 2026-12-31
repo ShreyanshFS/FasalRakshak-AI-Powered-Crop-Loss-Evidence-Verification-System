@@ -1,3 +1,5 @@
+[Deploy on one server with Docker and HTTPS](DEPLOY.md)
+
 <div align="center">
 
   # 🌾 FasalRakshak (फसल रक्षक)

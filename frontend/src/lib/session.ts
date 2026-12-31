@@ -1,4 +1,4 @@
-export const API_BASE = "http://localhost:8000/api";
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 export type Tokens = { access_token: string; refresh_token: string };
 type Identity = { sub: string; role: "farmer" | "official" | "admin"; exp: number };
 
