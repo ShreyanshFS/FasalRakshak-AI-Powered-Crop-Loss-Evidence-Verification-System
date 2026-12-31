@@ -6,6 +6,8 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        extra="ignore",  # Compose shares backend/.env.
+        hide_input_in_errors=True,
     )
 
     # App

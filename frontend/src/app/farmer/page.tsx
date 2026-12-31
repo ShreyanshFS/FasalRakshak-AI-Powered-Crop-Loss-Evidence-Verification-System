@@ -1,14 +1,21 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { Suspense, useCallback, useState, useRef, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw } from "lucide-react";
 import Link from "next/link";
-import { api, apiService } from "@/lib/api";
+import { SignOut } from "@/components/AccountGate";
+import { farmerId } from "@/lib/session";
+import { apiService } from "@/lib/api";
 import { saveOfflineReport, getOfflineReports, removeOfflineReport } from "@/lib/db";
 
 export default function FarmerPortal() {
+  return <Suspense fallback={null}><FarmerForm /></Suspense>;
+}
+
+function FarmerForm() {
   const searchParams = useSearchParams();
+  const [owner] = useState(() => farmerId());
   // Phase 6.4 — set when arriving from a weather-triggered draft claim
   // (claims/page.tsx's DraftClaimCard links here as /farmer?draft_id=...).
   const draftId = searchParams.get("draft_id");
@@ -18,9 +25,6 @@ export default function FarmerPortal() {
   const [isOnline, setIsOnline] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingSync, setPendingSync] = useState(0);
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
   // Form State
   const [cropType, setCropType] = useState("Wheat");
   const [incidentType, setIncidentType] = useState("Flood");
@@ -31,77 +35,10 @@ export default function FarmerPortal() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    // Check initial online status
-    setIsOnline(navigator.onLine);
-    checkPendingSync();
-
-    const handleOnline = () => {
-      setIsOnline(true);
-      syncOfflineReports();
-    };
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    
-    // Auto-login for demo purposes
-    const performAutoLogin = async () => {
-      const DEMO_PHONE = "demo_farmer_001";
-      const DEMO_PASS  = "farmer123";
-      try {
-        console.log("[DIAG] Attempting auto-login with phone:", DEMO_PHONE);
-        const loginResult = await apiService.login(DEMO_PHONE, "farmer", DEMO_PASS);
-        console.log("[DIAG] Login SUCCESS — role:", loginResult.role);
-      } catch (loginErr: any) {
-        const status = loginErr?.response?.status;
-        // 401 = wrong password or user doesn't exist yet — try to register then login
-        // 409 won't appear here (login doesn't return 409), so always attempt registration
-        console.log("[DIAG] Login failed (status:", status, "), attempting registration...");
-        try {
-          await api.post("/auth/register", {
-            name: "Demo Farmer",
-            phone: DEMO_PHONE,
-            password: DEMO_PASS,
-            role: "farmer",
-            language: "en",
-          });
-        } catch (regErr: any) {
-          // 409 = user already exists — that's fine, just proceed to login below
-          if (regErr?.response?.status !== 409) {
-            console.error("[DIAG] Registration failed with unexpected error:", regErr?.response?.status, regErr?.message);
-          } else {
-            console.log("[DIAG] User already exists (409), proceeding to login...");
-          }
-        }
-        // Always attempt login after register (whether 201 or 409)
-        try {
-          const loginResult2 = await apiService.login(DEMO_PHONE, "farmer", DEMO_PASS);
-          console.log("[DIAG] Post-register login SUCCESS — role:", loginResult2.role);
-        } catch (finalErr) {
-          console.error("[DIAG] Login after register FAILED:", finalErr);
-          setAuthError("Could not authenticate. Backend may be unreachable.");
-        }
-      } finally {
-        setAuthReady(true);
-      }
-    };
-    performAutoLogin().then(() => {
-      if (navigator.onLine) {
-        syncOfflineReports();
-      }
-    });
-
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
-
-  const checkPendingSync = async () => {
+  const checkPendingSync = useCallback(async () => {
     const offlineReports = await getOfflineReports();
     setPendingSync(offlineReports.length);
-  };
+  }, []);
 
   const requestLocation = () => {
     setIsLocating(true);
@@ -149,7 +86,7 @@ export default function FarmerPortal() {
     }
   };
 
-  const syncOfflineReports = async () => {
+  const syncOfflineReports = useCallback(async () => {
     if (!navigator.onLine) return;
     const offlineReports = await getOfflineReports();
     
@@ -172,16 +109,33 @@ export default function FarmerPortal() {
         const file = new File([report.file_buffer], "evidence.jpg", { type: report.file_type });
         formData.append("file", file);
 
-        await apiService.submitReport(formData);
+        await apiService.submitReport(formData, report.owner);
         await removeOfflineReport(report.id);
       } catch (error) {
         console.error("Failed to sync report:", report.id, error);
       }
     }
-    checkPendingSync();
-  };
+    await checkPendingSync();
+  }, [checkPendingSync]);
+
+  useEffect(() => {
+    const update = () => {
+      setIsOnline(navigator.onLine);
+      if (navigator.onLine) void syncOfflineReports();
+      else void checkPendingSync();
+    };
+    const timer = window.setTimeout(update, 0);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, [checkPendingSync, syncOfflineReports]);
 
   const handleSubmit = async () => {
+    if (!owner || owner !== farmerId()) return;
     if (!location || !imageFile || !geocodeData) {
       alert("Location data is missing. Please ensure GPS is enabled.");
       return;
@@ -207,11 +161,12 @@ export default function FarmerPortal() {
           formData.append("draft_id", draftId);
         }
 
-        await apiService.submitReport(formData);
+        await apiService.submitReport(formData, owner);
       } else {
         // Save to IndexedDB
         const buffer = await imageFile.arrayBuffer();
         await saveOfflineReport({
+          owner,
           id: crypto.randomUUID(),
           draft_id: draftId,
           crop_type: cropType,
@@ -249,7 +204,7 @@ export default function FarmerPortal() {
             </span>
           )}
           <Link href="/farmer/claims" className="text-xs font-medium text-emerald-400 hover:text-emerald-300">My Claims</Link>
-          <Link href="/" className="text-xs text-zinc-400 hover:text-white">Exit</Link>
+          <SignOut />
         </div>
       </header>
 

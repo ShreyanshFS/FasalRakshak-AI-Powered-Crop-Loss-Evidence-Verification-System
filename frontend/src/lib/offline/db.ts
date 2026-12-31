@@ -1,3 +1,4 @@
+import { farmerId } from "../session";
 /**
  * Offline Local Data Layer — Phase 8.2
  *
@@ -19,6 +20,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 export type SyncStatus = "pending" | "syncing" | "synced" | "failed";
 
 export interface OfflineClaim {
+  owner: string;
   localId: string; // client-generated UUID, primary key
   draftId: string | null; // server-side pending_farmer_confirmation id, if confirming a draft
   cropType: string;
@@ -81,7 +83,8 @@ export async function saveOfflineClaim(
   claim: Omit<OfflineClaim, "syncStatus" | "syncAttempts" | "lastError" | "serverReportId">
 ): Promise<void> {
   const db = await getDB();
-  await db.put(STORE_NAME, {
+  if (!claim.owner || claim.owner !== farmerId()) throw new Error("Farmer session changed");
+  await db.add(STORE_NAME, {
     ...claim,
     syncStatus: "pending",
     syncAttempts: 0,
@@ -90,17 +93,21 @@ export async function saveOfflineClaim(
   });
 }
 
+function isOwned(claim: OfflineClaim) {
+  return Boolean(claim.owner) && claim.owner === farmerId();
+}
+
 export async function getAllOfflineClaims(): Promise<OfflineClaim[]> {
   const db = await getDB();
   const all = await db.getAll(STORE_NAME);
-  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return all.filter(isOwned).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export async function getPendingOfflineClaims(): Promise<OfflineClaim[]> {
   const db = await getDB();
   const pending = await db.getAllFromIndex(STORE_NAME, "by-status", "pending");
   const failed = await db.getAllFromIndex(STORE_NAME, "by-status", "failed");
-  return [...pending, ...failed].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return [...pending, ...failed].filter(isOwned).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export async function updateClaimStatus(
@@ -109,13 +116,14 @@ export async function updateClaimStatus(
 ): Promise<void> {
   const db = await getDB();
   const existing = await db.get(STORE_NAME, localId);
-  if (!existing) return;
+  if (!existing || !isOwned(existing)) return;
   await db.put(STORE_NAME, { ...existing, ...patch });
 }
 
 export async function deleteOfflineClaim(localId: string): Promise<void> {
   const db = await getDB();
-  await db.delete(STORE_NAME, localId);
+  const claim = await db.get(STORE_NAME, localId);
+  if (claim && isOwned(claim)) await db.delete(STORE_NAME, localId);
 }
 
 export async function countPendingOfflineClaims(): Promise<number> {

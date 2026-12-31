@@ -1,4 +1,5 @@
 import axios from "axios";
+import { API_BASE, accessToken } from "./session";
 
 // Match exact shapes from API_SPECIFICATION.md and backend Pydantic models
 export interface LocationOut {
@@ -36,6 +37,7 @@ export interface LossReportOut {
   status: string;
   priority: string;
   confidence_score: number;
+  confidence_score_label: string;
   location: LocationOut;
   evidence_image_url: string | null;
   ai_assessment: AIAssessmentOut | null;
@@ -59,6 +61,7 @@ export interface GeoCluster {
   report_count: number;
   dominant_incident_type: string;
   avg_confidence_score: number;
+  confidence_score_label: string;
   weather: WeatherSummary;
 }
 
@@ -68,40 +71,14 @@ export interface StandardResponse<T> {
   data: T;
 }
 
-// Create an Axios instance
-export const api = axios.create({
-  baseURL: "http://localhost:8000/api",
-});
+export const api = axios.create({ baseURL: API_BASE });
 
-// Interceptor to attach JWT token
-api.interceptors.request.use((config) => {
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("access_token");
-    const url = config.url ?? "(unknown)";
-    if (token) {
-      config.headers.set("Authorization", `Bearer ${token}`);
-      console.log(`[DIAG] ${config.method?.toUpperCase()} ${url} — Authorization: Bearer ${token.substring(0, 20)}...`);
-    } else {
-      console.warn(`[DIAG] ${config.method?.toUpperCase()} ${url} — NO TOKEN in localStorage`);
-    }
+api.interceptors.request.use(async config => {
+  if (!config.url?.startsWith("/auth/") && !config.headers.has("Authorization")) {
+    config.headers.set("Authorization", `Bearer ${await accessToken()}`);
   }
   return config;
 });
-
-// Interceptor to log responses/errors
-api.interceptors.response.use(
-  (response) => {
-    console.log(`[DIAG] Response ${response.status} from ${response.config.url}`);
-    return response;
-  },
-  (error) => {
-    const url = error.config?.url ?? "(unknown)";
-    const status = error.response?.status ?? "NETWORK_ERROR";
-    const detail = error.response?.data?.detail ?? error.message;
-    console.error(`[DIAG] ERROR ${status} from ${url} — ${JSON.stringify(detail)}`);
-    return Promise.reject(error);
-  }
-);
 
 export const apiService = {
   // Official Dashboard
@@ -120,7 +97,7 @@ export const apiService = {
     formData.append("status", status);
     if (remarks) formData.append("remarks", remarks);
     
-    const res = await api.patch<StandardResponse<any>>(`/reports/${reportId}/status`, formData);
+    const res = await api.patch<StandardResponse<{ id: string; status: string; remarks: string | null }>>(`/reports/${reportId}/status`, formData);
     return res.data.data;
   },
 
@@ -130,27 +107,13 @@ export const apiService = {
     return res.data.data;
   },
 
-  submitReport: async (data: FormData) => {
-    const res = await api.post<StandardResponse<{ id: string; confidence_score: number }>>(
+  submitReport: async (data: FormData, owner: string) => {
+    const res = await api.post<StandardResponse<{ id: string; confidence_score: number; confidence_score_label: string }>>(
       "/reports/submit",
       data,
-      { headers: { "Content-Type": "multipart/form-data" } }
+      { headers: { Authorization: `Bearer ${await accessToken(owner)}` } }
     );
     return res.data.data;
   },
 
-  // Auth
-  login: async (phone: string, role: string = "official", password: string = "password123") => {
-    const res = await api.post<StandardResponse<{ access_token: string, role: string }>>("/auth/login", {
-      phone,
-      password,
-    });
-    
-    const { access_token } = res.data.data;
-    if (typeof window !== "undefined") {
-      localStorage.setItem("access_token", access_token);
-    }
-    
-    return res.data.data;
-  }
 };

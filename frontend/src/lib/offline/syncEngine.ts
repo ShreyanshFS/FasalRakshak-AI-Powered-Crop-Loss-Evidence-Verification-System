@@ -1,3 +1,4 @@
+import { API_BASE, accessToken } from "../session";
 /**
  * Background Sync Engine — Phase 8.4
  *
@@ -25,7 +26,7 @@ import {
   updateClaimStatus,
 } from "./db";
 
-const SUBMIT_URL = "/api/reports/submit";
+const SUBMIT_URL = API_BASE + "/reports/submit";
 const MAX_ATTEMPTS = 5;
 // Exponential backoff base — attempt 1 waits ~2s, attempt 2 ~4s, etc. Capped
 // below. This only delays *retries within a session*; a claim that fails
@@ -73,7 +74,7 @@ async function uploadClaim(claim: OfflineClaim): Promise<boolean> {
   const response = await fetch(SUBMIT_URL, {
     method: "POST",
     body: buildFormData(claim),
-    credentials: "include", // send auth cookies/session — adjust if using bearer tokens in a header instead
+    headers: { Authorization: `Bearer ${await accessToken(claim.owner)}` },
   });
 
   if (response.ok) {

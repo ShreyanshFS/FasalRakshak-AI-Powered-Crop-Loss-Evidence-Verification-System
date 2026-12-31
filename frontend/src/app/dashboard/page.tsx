@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useRef } from "react";
 import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, CloudRain, Fingerprint, Activity, Clock, Loader2, MapPin, Layers } from "lucide-react";
+import { SignOut } from "@/components/AccountGate";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, apiService, LossReportOut, GeoCluster } from "@/lib/api";
+import { apiService, GeoCluster, WeatherSummary } from "@/lib/api";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -12,72 +13,14 @@ export default function OfficialDashboard() {
   const [activeTab, setActiveTab] = useState<"map" | "list">("list");
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [remarks, setRemarks] = useState("");
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
   const queryClient = useQueryClient();
-
-  // Ensure an official-role token is in localStorage before firing any query
-  useEffect(() => {
-    const OFFICIAL_PHONE = "demo_official_001";
-    const OFFICIAL_PASS  = "official123";
-
-    const ensureOfficialAuth = async () => {
-      try {
-        // Check if current token already has official/admin role
-        const existing = localStorage.getItem("access_token");
-        if (existing) {
-          const payload = JSON.parse(atob(existing.split(".")[1]));
-          if (payload.role === "official" || payload.role === "admin") {
-            console.log("[DIAG] Dashboard — existing token is official role, skipping re-login");
-            setAuthReady(true);
-            return;
-          }
-          console.warn("[DIAG] Dashboard — existing token role:", payload.role, "— logging in as official");
-        }
-        // Login as fixed official demo account
-        try {
-          const res = await apiService.login(OFFICIAL_PHONE, "official", OFFICIAL_PASS);
-          console.log("[DIAG] Dashboard official login SUCCESS — role:", res.role);
-        } catch {
-          // Login failed — attempt registration (handles both "user not found" and "wrong password" cases)
-          console.log("[DIAG] Dashboard — attempting registration of official demo user");
-          try {
-            await api.post("/auth/register", {
-              name: "Demo Official",
-              phone: OFFICIAL_PHONE,
-              password: OFFICIAL_PASS,
-              role: "official",
-              language: "en",
-            });
-          } catch (regErr: any) {
-            if (regErr?.response?.status !== 409) {
-              console.error("[DIAG] Registration error:", regErr?.response?.status);
-            } else {
-              console.log("[DIAG] Official user already exists (409), proceeding to login...");
-            }
-          }
-          // Always attempt login after register (whether 201 or 409)
-          const res2 = await apiService.login(OFFICIAL_PHONE, "official", OFFICIAL_PASS);
-          console.log("[DIAG] Dashboard post-register login SUCCESS — role:", res2.role);
-        }
-      } catch (e) {
-        console.error("[DIAG] Dashboard auth failed:", e);
-        setAuthError("Could not authenticate as official. Backend may be unreachable.");
-      } finally {
-        setAuthReady(true);
-      }
-    };
-    // Defer to next tick — avoids "Router action dispatched before initialization" in Next.js 16
-    const timer = setTimeout(ensureOfficialAuth, 0);
-    return () => clearTimeout(timer);
-  }, []);
 
   // Fetch Reports — only after official token is confirmed
   const { data: reports, isLoading, isError, error } = useQuery({
     queryKey: ["reports"],
     queryFn: () => apiService.getReports(),
+    refetchInterval: q => q.state.data?.some(r => r.status === "submitted") ? 5000 : false,
     retry: false,
-    enabled: authReady,
   });
 
   // Fetch GIS cluster summary — independent query, powers the map tab
@@ -85,7 +28,6 @@ export default function OfficialDashboard() {
     queryKey: ["geo-summary"],
     queryFn: () => apiService.getGeoSummary(),
     retry: false,
-    enabled: authReady,
     refetchInterval: 30_000,  // refresh every 30s so new reports appear
   });
 
@@ -117,6 +59,7 @@ export default function OfficialDashboard() {
       {/* LEFT SIDEBAR: Inbox */}
       <aside className="w-96 border-r border-border bg-card flex flex-col z-10 shadow-2xl relative">
         <div className="p-6 border-b border-border">
+          <div className="float-right"><SignOut /></div>
           <Link href="/" className="font-display font-bold text-xl text-white mb-6 block">
             Fasal<span className="text-primary">Rakshak</span> HQ
           </Link>
@@ -145,17 +88,12 @@ export default function OfficialDashboard() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {authError ? (
-            <div className="p-4 text-center">
-              <AlertTriangle className="text-red-500 mx-auto mb-2" size={24} />
-              <p className="text-red-400 text-sm">{authError}</p>
-            </div>
-          ) : isLoading || !authReady ? (
+          {isLoading ? (
             <div className="flex justify-center p-8 text-zinc-500"><Loader2 className="animate-spin" /></div>
           ) : isError ? (
             <div className="p-4 text-center">
               <AlertTriangle className="text-red-500 mx-auto mb-2" size={24} />
-              <p className="text-red-400 text-sm">{(error as any)?.message || "Failed to load reports."}</p>
+              <p className="text-red-400 text-sm">{error?.message || "Failed to load reports."}</p>
             </div>
           ) : reports?.map((report) => (
             <div 
@@ -180,6 +118,7 @@ export default function OfficialDashboard() {
                   <Activity size={14} className={report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"} />
                   <span className={`text-sm font-bold ${report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"}`}>
                     {report.confidence_score}% Confidence
+                    <small className="block text-amber-300">{report.confidence_score_label}</small>
                   </span>
                 </div>
               </div>
@@ -212,14 +151,14 @@ export default function OfficialDashboard() {
                 <div className="flex gap-2">
                   <button 
                     onClick={() => handleStatusUpdate("verified")}
-                    disabled={mutation.isPending}
+                    disabled={mutation.isPending || selectedReport.status === "submitted"}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition-colors border border-emerald-500/20 disabled:opacity-50"
                   >
                     <CheckCircle2 size={16} /> Approve
                   </button>
                   <button 
                     onClick={() => handleStatusUpdate("rejected")}
-                    disabled={mutation.isPending}
+                    disabled={mutation.isPending || selectedReport.status === "submitted"}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors border border-red-500/20 disabled:opacity-50"
                   >
                     <XCircle size={16} /> Reject
@@ -251,6 +190,7 @@ export default function OfficialDashboard() {
                 <div className="bg-card p-6 rounded-2xl border-t-4 border-t-primary shadow-xl">
                   <h3 className="text-zinc-400 text-sm font-medium mb-1">Composite AI Confidence</h3>
                   <div className="text-5xl font-display font-bold text-white mb-4">
+                    <p className="text-xs text-amber-300 mb-2">{selectedReport.confidence_score_label}</p>
                     {selectedReport.confidence_score}<span className="text-xl text-zinc-500">%</span>
                   </div>
                   
@@ -453,6 +393,7 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
           report_count:           cluster.report_count,
           dominant_incident_type: cluster.dominant_incident_type,
           avg_confidence_score:   cluster.avg_confidence_score,
+          confidence_score_label: cluster.confidence_score_label,
           color,
           rainfall_mm:            cluster.weather.rainfall_mm,
           max_temperature:        cluster.weather.max_temperature,
@@ -537,7 +478,10 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
 
 
 
-function buildPopupHTML(p: any): string {
+type Popup = Omit<GeoCluster, "cluster_id" | "lat" | "lng" | "weather"> &
+  Omit<WeatherSummary, "event_type"> & { color: string };
+
+function buildPopupHTML(p: Popup): string {
   const narrativeColor =
     p.correlation_narrative?.includes("strong") ? "#10b981" :
     p.correlation_narrative?.includes("Moderate") ? "#f59e0b" : "#f87171";
@@ -567,7 +511,7 @@ function buildPopupHTML(p: any): string {
 
       <div style="margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; font-size:11px; color:#a1a1aa; margin-bottom:4px;">
-          <span>Avg AI Confidence</span>
+          <span>Avg AI Confidence<br/>${p.confidence_score_label}</span>
           <span style="color:${confColor}; font-weight:700;">${confBar}%</span>
         </div>
         <div style="height:5px; background:#27272a; border-radius:99px; overflow:hidden;">

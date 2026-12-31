@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
 
+from app.services.scoring_service import SCORE_LABEL
 from pydantic import BaseModel, Field
 
 
@@ -39,6 +40,7 @@ class LossReportOut(BaseModel):
     status: str
     priority: str
     confidence_score: float
+    confidence_score_label: str = SCORE_LABEL
     location: LocationOut
     evidence_image_url: str | None = None
     ai_assessment: AIAssessmentOut | None = None
@@ -49,6 +51,7 @@ class LossReportOut(BaseModel):
 class ReportSubmitResponse(BaseModel):
     id: uuid.UUID
     confidence_score: float
+    confidence_score_label: str = SCORE_LABEL
     status: str
     priority: str
     converted_from_draft: bool = False
@@ -86,6 +89,7 @@ class BatchExportClaim(BaseModel):
     incident_time: datetime
     status: str
     confidence_score: float
+    confidence_score_label: str = SCORE_LABEL
     damage_percentage: float | None = None
     weather_correlation: float | None = None
     evidence_reference: str | None = None

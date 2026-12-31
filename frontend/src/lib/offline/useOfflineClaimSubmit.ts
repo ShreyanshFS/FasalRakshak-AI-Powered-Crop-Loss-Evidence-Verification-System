@@ -1,3 +1,4 @@
+import { farmerId } from "../session";
 /**
  * useOfflineClaimSubmit — Phase 8.3
  *
@@ -62,7 +63,10 @@ function buildFormData(input: ClaimSubmitInput): FormData {
 
 async function queueOffline(input: ClaimSubmitInput): Promise<SubmitOutcome> {
   const localId = generateLocalId();
+  const owner = farmerId();
+  if (!owner) throw new Error("Sign in as a farmer");
   await saveOfflineClaim({
+    owner,
     localId,
     draftId: input.draftId ?? null,
     cropType: input.cropType,

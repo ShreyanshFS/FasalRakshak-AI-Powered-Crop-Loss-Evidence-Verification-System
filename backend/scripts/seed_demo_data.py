@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dotenv import dotenv_values
 import sys
 import time
 import uuid
@@ -52,7 +53,7 @@ from tests.helpers.demo_images import load_demo_images
 CV_COVERED = {"Flood", "Pest Outbreak"}
 
 BASE_URL = "http://localhost:8000"
-DEMO_PASSWORD = "demo123"
+DEMO_PASSWORD = dotenv_values(".env").get("DEMO_PASSWORD")
 
 # Monsoon date with verified rainfall correlation (CHANGELOG run: 12.8 mm Ludhiana)
 WEATHER_FLOOD_DATE = "2025-07-15T08:00:00+00:00"
@@ -312,7 +313,6 @@ def _print_summary(processed: list[tuple[ReportSpec, str]]) -> None:
     print("-" * 72)
     print("* Incidents marked No rely on weather/quality scores; CV prediction is")
     print("  nearest-pixel match only — officials see cv_mismatch_warning flag.")
-    print("\nDemo logins (password: demo123):")
     print("  Official : sih_official_demo")
     print("  Farmers  : sih_farmer_p01, sih_farmer_p02, sih_farmer_m01, sih_farmer_k01, sih_farmer_k02")
     print("\nGIS clusters: Doraha + Khanna (Punjab), Sinnar + Ozar (Maharashtra),")
@@ -320,6 +320,8 @@ def _print_summary(processed: list[tuple[ReportSpec, str]]) -> None:
 
 
 async def main(base_url: str) -> None:
+    if not DEMO_PASSWORD:
+        raise SystemExit("Set DEMO_PASSWORD in backend/.env before running the demo script.")
     images = load_demo_images(
         endpoint=settings.minio_endpoint,
         access_key=settings.minio_access_key,

@@ -70,22 +70,4 @@ def derive_priority(composite_score: float, has_critical_flags: bool) -> str:
     return "low"
 
 
-def auto_verdict(composite_score: float, has_critical_flags: bool) -> str:
-    """
-    AI automatic judgment — determines the final status without human review.
-
-    Rules (per ML_SPECIFICATION thresholds):
-      - Any critical anomaly flag (e.g. duplicate/fraud)  → 'auto_rejected'
-      - composite_score >= 75                             → 'auto_approved'
-      - 45 <= composite_score < 75                        → 'under_review'  (escalate to official)
-      - composite_score < 45                              → 'auto_rejected'
-
-    Returns one of: 'auto_approved', 'auto_rejected', 'under_review'
-    """
-    if has_critical_flags:
-        return "auto_rejected"
-    if composite_score >= 75.0:
-        return "auto_approved"
-    if composite_score >= 45.0:
-        return "under_review"
-    return "auto_rejected"
+SCORE_LABEL = "experimental: damage model untrained"

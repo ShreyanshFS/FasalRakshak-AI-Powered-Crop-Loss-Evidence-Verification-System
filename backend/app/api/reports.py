@@ -54,7 +54,7 @@ log = logging.getLogger(__name__)
 VALID_STATUSES = {"verified", "rejected", "more_info_required", "under_review"}
 
 # Phase 7.2 — a certificate can only be issued once a claim is actually approved,
-# whether by the AI auto-verdict or an official's manual review.
+# Keep certificates available for previously auto-approved historical claims.
 CERTIFICATE_ELIGIBLE_STATUSES = {"verified", "auto_approved"}
 
 # Canonical incident types — must match the farmer dropdown and GIS map legend exactly.
@@ -536,10 +536,12 @@ async def update_report_status(
             detail=f"Invalid status. Must be one of: {VALID_STATUSES}",
         )
 
-    report = await db.get(LossReport, report_id)
+    report = await db.get(LossReport, report_id, with_for_update=True)
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
 
+    if report.status == "submitted":
+        raise HTTPException(409, "Wait for processing before recording an official decision.")
     old_status = report.status
     report.status = new_status
 

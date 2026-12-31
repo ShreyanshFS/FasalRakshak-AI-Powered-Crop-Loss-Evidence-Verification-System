@@ -65,6 +65,10 @@ export default function Home() {
           </div>
         </Link>
       </div>
+      <nav className="mt-6 flex gap-6 text-sm text-primary">
+        <Link href="/login">Sign in</Link>
+        <Link href="/register">Register as a farmer</Link>
+      </nav>
     </main>
   );
 }
