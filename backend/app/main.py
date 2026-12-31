@@ -9,6 +9,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
+from sqlalchemy import text
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,7 +18,9 @@ from app.api import auth, reports
 from app.config import settings
 from app.db.init_db import init_db
 from app.middleware import GlobalRateLimitMiddleware
-from app.services.storage_service import ensure_bucket_exists
+from app.db.session import AsyncSessionLocal
+from app.services.redis_client import get_redis_client
+from app.services.storage_service import _get_client, ensure_bucket_exists
 from app.workers.consumer import run_consumer
 from app.workers.weather_monitor import run_weather_monitor
 
@@ -43,6 +46,7 @@ async def lifespan(app: FastAPI):
 
     # 3. Launch Redis Stream consumer as background task
     consumer_task = asyncio.create_task(run_consumer("worker-1"))
+    app.state.consumer = consumer_task
     logger.info("Redis Stream consumer started.")
 
     # 4. Launch proactive weather monitor as background task — Phase 6 Task 1
@@ -81,7 +85,7 @@ app.add_middleware(GlobalRateLimitMiddleware)
 # ── CORS — allow Next.js frontend (dev + prod) ───────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -112,3 +116,29 @@ app.include_router(reports.router, prefix="/api")
 @app.get("/", tags=["Health"])
 async def health_check():
     return {"status": "online", "service": "FasalRakshak AI API", "version": "1.0.0"}
+
+
+@app.get("/ready", tags=["Health"])
+async def readiness():
+    async def database():
+        async with AsyncSessionLocal() as db:
+            await db.execute(text("SELECT 1 FROM loss_reports LIMIT 1"))
+            return True
+
+    checks = {
+        "database": database(),
+        "redis": get_redis_client().ping(),
+        "storage": asyncio.to_thread(_get_client().bucket_exists, settings.minio_bucket_name),
+    }
+    results = await asyncio.gather(
+        *(asyncio.wait_for(check, timeout=3) for check in checks.values()),
+        return_exceptions=True,
+    )
+    unavailable = [name for name, result in zip(checks, results) if result is not True]
+    if app.state.consumer.done():
+        unavailable.append("consumer")
+    return JSONResponse(
+        status_code=503 if unavailable else 200,
+        content={"ready": not unavailable, "unavailable": unavailable},
+        headers={"Cache-Control": "no-store"},
+    )

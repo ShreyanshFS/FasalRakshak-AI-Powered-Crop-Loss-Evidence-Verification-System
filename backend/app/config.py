@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     # App
     app_env: str = "development"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     app_secret_key: str
     app_algorithm: str = "HS256"
 
@@ -31,6 +32,8 @@ class Settings(BaseSettings):
 
     # MinIO
     minio_endpoint: str
+    minio_public_endpoint: str | None = None
+    minio_region: str = "us-east-1"
     minio_access_key: str
     minio_secret_key: str
     minio_bucket_name: str = "fasalrakshak-evidence"

@@ -19,6 +19,9 @@ from app.services.redis_client import get_redis_client
 
 class GlobalRateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        # A failed Redis check must return 503 even when the limiter cannot run.
+        if request.url.path == "/ready":
+            return await call_next(request)
         ip = request.client.host if request.client else "unknown"
         limiter = RateLimiter(get_redis_client())
 

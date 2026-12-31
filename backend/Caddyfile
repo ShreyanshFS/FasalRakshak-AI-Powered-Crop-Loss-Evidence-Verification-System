@@ -1,0 +1,21 @@
+{$APP_HOST} {
+    @backend path /api/* /ready
+    handle @backend {
+        reverse_proxy api:8000
+    }
+    handle {
+        reverse_proxy web:3000
+    }
+}
+
+{$FILES_HOST} {
+    @photo {
+        method GET
+        path /fasalrakshak-evidence/evidence/*
+    }
+    handle @photo {
+        header >Cache-Control "private, no-store"
+        reverse_proxy minio:9000
+    }
+    respond 404
+}

@@ -1,0 +1,9 @@
+**
+!app/
+!app/**
+!pyproject.toml
+!scripts/
+!scripts/__init__.py
+!scripts/bootstrap_admin.py
+**/__pycache__
+**/.env*
