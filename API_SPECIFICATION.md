@@ -110,17 +110,17 @@
 
 ---
 
-### 5. `GET /api/reports/{report_id}/certificate` (Planned — Phase 7)
-* **Description**: Generates and exports a Verification Certificate (JSON/PDF) for a verified claim.
-* **Authentication**: Bearer Token (Role: `official` or `admin`).
-* **Response `200 OK` (application/pdf or application/json)**: Returns the structured Verification Certificate containing claim ID, farmer details, AI breakdown, weather summary, and official remarks.
+### 5. `GET /api/reports/{report_id}/certificate` (Implemented — Phase 7)
+- **Role:** Farmer (own), Official, Admin
+- **Description:** Generates and returns a PMFBY-compliant verification certificate (PDF).
+- **Responses:**
+  - `200 OK`: PDF file bytes (`application/pdf`)
+  - `400 Bad Request`: Claim not in an eligible status (`verified` or `auto_approved`).
 
----
-
-### 6. `POST /api/reports/batch-export` (Planned — Phase 7)
-* **Description**: Compiles a batch of newly-verified claims structured for PMFBY office handoff (data export only) and triggers Pradhan notification generation.
-* **Authentication**: Bearer Token (Role: `admin`).
-* **Request Body**:
+### 6. `POST /api/reports/batch-export` (Implemented — Phase 7)
+- **Role:** Admin
+- **Description:** Compiles all newly-verified claims for a given district into a PMFBY handoff dataset, and generates Pradhan notifications for affected villages.
+- **Request Body**:
 ```json
 {
   "state": "Haryana",

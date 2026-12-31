@@ -8,7 +8,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,7 +69,7 @@ async def create_refresh_token(db: AsyncSession, user_id: uuid.UUID) -> str:
 async def verify_and_get_refresh_token(db: AsyncSession, raw_token: str) -> RefreshToken | None:
     token_hash = _hash_refresh_token(raw_token)
     result = await db.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
     )
     record = result.scalar_one_or_none()
 
@@ -78,7 +77,7 @@ async def verify_and_get_refresh_token(db: AsyncSession, raw_token: str) -> Refr
         return None
     if record.revoked:
         return None
-    if record.expires_at < datetime.now(UTC):
+    if record.expires_at <= datetime.now(UTC):
         return None
 
     return record

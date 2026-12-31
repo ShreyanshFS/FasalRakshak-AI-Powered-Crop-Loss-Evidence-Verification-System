@@ -8,7 +8,7 @@ claim settlement action.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, time
+from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,8 @@ from app.models.case_history import CaseHistory
 from app.models.farm import Farm
 from app.models.loss_report import LossReport
 from app.models.user import User
+from app.services.report_dates import day_start, local_time
+from app.services.scoring_service import report_checks
 from app.schemas.report import (
     BatchExportClaim,
     BatchExportDateRange,
@@ -29,21 +31,32 @@ PMFBY_EXPORT_REMARK_PREFIX = "PMFBY batch export"
 PMFBY_ELIGIBLE_STATUSES = {"verified"}
 
 
+def _export_id(report_id: uuid.UUID) -> uuid.UUID:
+    # A stable primary key identifies the one handoff per claim, independent of prose.
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"fasalrakshak:pmfby:{report_id}")
+
+
+def _export_note(batch_id: uuid.UUID) -> str:
+    return (f"{PMFBY_EXPORT_REMARK_PREFIX} {batch_id}: claim included in "
+            "data handoff dataset. No payment or disbursement action taken.")
+
+
 def _already_exported(report: LossReport) -> bool:
-    return any(
-        history.remarks is not None
-        and history.remarks.startswith(PMFBY_EXPORT_REMARK_PREFIX)
-        for history in report.case_history
-    )
-
-
-def _latest_weather_correlation(report: LossReport) -> float | None:
-    if not report.weather_events:
-        return None
-    latest = max((w for w in report.weather_events if w.anomaly_score is not None),
-                 key=lambda w: w.created_at, default=None)
-    anomaly_score = latest.anomaly_score if latest else None
-    return float(anomaly_score) if anomaly_score is not None else None
+    for event in report.case_history:
+        if event.id == _export_id(report.id):
+            return True
+        # Before deterministic IDs, only a verified-to-verified audit entry with
+        # the complete generated note and a valid batch UUID qualifies.
+        if not (event.old_status == event.new_status == "verified" and event.changed_by):
+            continue
+        note = event.remarks or ""
+        try:
+            batch = uuid.UUID(note[len(PMFBY_EXPORT_REMARK_PREFIX) + 1:][:36])
+        except ValueError:
+            continue
+        if note == _export_note(batch):
+            return True
+    return False
 
 
 def _evidence_reference(report: LossReport) -> str | None:
@@ -72,15 +85,15 @@ async def compile_pmfby_batch(
     """
     Builds a PMFBY handoff dataset for newly verified claims in one district.
 
-    "Newly verified" means the report is currently verified/auto-approved and
+    "Newly verified" means the report is currently verified and
     has not already been included in a PMFBY batch export audit entry.
     """
     if date_range.end < date_range.start:
         raise ValueError("date_range.end must be on or after date_range.start.")
 
     batch_id = uuid.uuid4()
-    start_dt = datetime.combine(date_range.start, time.min, tzinfo=UTC)
-    end_dt = datetime.combine(date_range.end, time.max, tzinfo=UTC)
+    start_dt = day_start(date_range.start)
+    end_dt = day_start(date_range.end + timedelta(days=1)) if date_range.end < date.max else None
 
     result = await db.execute(
         select(LossReport)
@@ -90,7 +103,7 @@ async def compile_pmfby_batch(
             Farm.state == state,
             Farm.district == district,
             LossReport.incident_time >= start_dt,
-            LossReport.incident_time <= end_dt,
+            LossReport.incident_time < end_dt if end_dt else True,
         )
         .options(
             selectinload(LossReport.farmer),
@@ -98,7 +111,6 @@ async def compile_pmfby_batch(
             selectinload(LossReport.crop),
             selectinload(LossReport.evidence),
             selectinload(LossReport.ai_assessments),
-            selectinload(LossReport.weather_events),
             selectinload(LossReport.case_history),
         )
         .order_by(LossReport.incident_time.asc(), LossReport.created_at.asc())
@@ -106,8 +118,10 @@ async def compile_pmfby_batch(
     )
     reports = [report for report in result.scalars().all() if not _already_exported(report)]
 
-    claims = [
-        BatchExportClaim(
+    claims = []
+    for report in reports:
+        checks = report_checks(report)
+        claims.append(BatchExportClaim(
             claim_id=report.id,
             farmer_name=report.farmer.name,
             farmer_phone=report.farmer.phone,
@@ -116,17 +130,18 @@ async def compile_pmfby_batch(
             state=report.farm.state,
             crop_type=report.crop.crop_type,
             incident_type=report.incident_type,
-            incident_time=report.incident_time,
+            incident_time=local_time(report.incident_time),
             status=report.status,
-            confidence_score=float(report.confidence_score),
-            rgb_vari=report.rgb_vari,
+            confidence_score=None,
+            historical=checks is None,
+            evidence_checks=checks,
+            manual_check_needed=checks.manual_check_needed if checks else False,
+            rgb_vari=checks.vegetation if checks else report.rgb_vari,
             damage_percentage=None,
-            weather_correlation=_latest_weather_correlation(report),
+            weather_correlation=checks.weather if checks else None,
             evidence_reference=_evidence_reference(report),
             pradhan_contact=_pradhan_contact(report.farm),
-        )
-        for report in reports
-    ]
+        ))
 
     from app.models.pradhan_notification import PradhanNotification
     from app.services.notification_dispatch_service import accepts_alerts
@@ -140,14 +155,12 @@ async def compile_pmfby_batch(
 
         db.add(
             CaseHistory(
+                id=_export_id(report.id),
                 loss_report_id=report.id,
                 old_status=report.status,
                 new_status=report.status,
                 changed_by=exported_by.id,
-                remarks=(
-                    f"{PMFBY_EXPORT_REMARK_PREFIX} {batch_id}: claim included in "
-                    "data handoff dataset. No payment or disbursement action taken."
-                ),
+                remarks=_export_note(batch_id),
             )
         )
 

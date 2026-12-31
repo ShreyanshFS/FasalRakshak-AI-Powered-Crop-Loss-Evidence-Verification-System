@@ -37,14 +37,10 @@ class LossReport(Base):
     location: Mapped[object] = mapped_column(Geometry("POINT", srid=4326), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="submitted", nullable=False)
     priority: Mapped[str] = mapped_column(String(20), default="medium", nullable=False)
-    confidence_score: Mapped[float] = mapped_column(Numeric(5, 2), default=0.00, nullable=False)
+    confidence_score: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    evidence_checks: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
-    # Phase 9 / Phase E — Multispectral/drone evidence (optional; most
-    # reports will not have these set, since drone capture is opt-in on
-    # the farmer upload flow). ndvi_score is the raw NDVI reading
-    # (typically -1.0 to 1.0; lower/negative values indicate stressed or
-    # absent vegetation) — see scoring_service.py for how it's converted
-    # into a 0-100 confidence contribution.
+    # RGB VARI is informational. Historical NDVI provenance is unknown.
     drone_image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     rgb_vari: Mapped[float | None] = mapped_column(Numeric(5, 4), nullable=True)
     ndvi_score: Mapped[float | None] = mapped_column(Numeric(5, 4), nullable=True)

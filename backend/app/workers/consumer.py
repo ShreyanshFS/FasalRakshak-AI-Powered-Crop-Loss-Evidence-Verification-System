@@ -17,19 +17,23 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from sqlalchemy import select
 
 import redis.asyncio as aioredis
+from sqlalchemy import select
 
 from app.config import settings
 from app.db.session import AsyncSessionLocal
+from app.models.anomaly_flag import AnomalyFlag
+from app.models.case_history import CaseHistory
+from app.models.evidence import Evidence
 from app.models.loss_report import LossReport
+from app.services.scoring_service import EvidenceChecks
 from app.workers.ai_pipeline import run_ai_pipeline
 
 logger = logging.getLogger(__name__)
 
 BLOCK_MS = 5_000   # Block on XREADGROUP for up to 5 seconds before looping
-MAX_RETRIES = 3
+MAX_ATTEMPTS = 3
 
 
 async def _ensure_consumer_group(redis: aioredis.Redis) -> None:
@@ -48,27 +52,60 @@ async def _ensure_consumer_group(redis: aioredis.Redis) -> None:
 
 async def _process_message(redis: aioredis.Redis, msg_id: bytes, fields: dict) -> None:
     loss_report_id = uuid.UUID(fields[b"loss_report_id"].decode())
-    object_name = fields[b"object_name"].decode()
-    lat = float(fields[b"lat"].decode())
-    lon = float(fields[b"lon"].decode())
-
-    # Phase 9 -- optional drone/multispectral object key. Absent for any
-    # claim submitted without a drone capture, and absent entirely from
-    # older stream entries recorded before this field existed.
-    raw_drone_object_name = fields.get(b"drone_object_name")
-    drone_object_name = raw_drone_object_name.decode() if raw_drone_object_name is not None else None
-
+    attempt = int(fields.get(b"attempt", b"1"))
     async with AsyncSessionLocal() as db:
         report = await db.get(LossReport, loss_report_id, with_for_update=True)
-        if report is not None and (report.pending_evidence or report.status == "submitted"):
-            report.pending_evidence = None
-            report.next_dispatch = None
-            await run_ai_pipeline(
-                db, report, object_name, lat, lon, drone_object_name=drone_object_name,
-            )
+        if report is not None and report.status == "submitted":
+            payload = report.pending_evidence or {
+                "object_name": fields[b"object_name"].decode(),
+                "lat": float(fields[b"lat"]), "lon": float(fields[b"lon"]),
+                "drone_object_name": fields.get(b"drone_object_name", b"").decode() or None,
+            }
+            if attempt == payload.get("attempt", 1):
+                job = {key: value for key, value in payload.items() if key != "attempt"}
+                try:
+                    # Keep the row lock while rolling back partial evidence and flags.
+                    async with db.begin_nested():
+                        report.pending_evidence = None
+                        report.next_dispatch = None
+                        await run_ai_pipeline(db, report, **job)
+                except Exception:
+                    logger.exception("Job %s failed on attempt %s", loss_report_id, attempt)
+                    await db.refresh(report)
+                    if attempt < MAX_ATTEMPTS:
+                        report.pending_evidence = {**job, "attempt": attempt + 1}
+                        delay = timedelta(seconds=10 * 2 ** (attempt - 1))
+                        report.next_dispatch = datetime.now(UTC) + delay
+                    else:
+                        await _manual_review(db, report, job)
+                # ACK only after either the result or the next attempt is durable.
+                await db.commit()
 
     await redis.xack(settings.redis_stream_name, settings.redis_consumer_group, msg_id)
     logger.info("Processed and ACKed event %s for report %s", msg_id, loss_report_id)
+
+
+async def _manual_review(db, report, job):
+    """Retain the original objects and release the claim for a human decision."""
+    reason = f"Processing failed after {MAX_ATTEMPTS} attempts. Manual check needed."
+    db.add(Evidence(loss_report_id=report.id, file_url=job["object_name"], evidence_type="photo",
+                    latitude=job["lat"], longitude=job["lon"], captured_at=report.reported_time))
+    report.drone_image_url = job.get("drone_object_name")
+    report.pending_evidence = None
+    report.next_dispatch = None
+    if report.confidence_score is None or report.evidence_checks is not None:
+        checks = EvidenceChecks()
+        report.evidence_checks = checks.model_dump()
+        if report.confidence_score is None:
+            critical = await db.scalar(select(AnomalyFlag.id).where(
+                AnomalyFlag.loss_report_id == report.id, AnomalyFlag.severity == "critical"
+            ).limit(1))
+            report.priority = checks.priority(bool(critical))
+    report.status = "under_review"
+    db.add(AnomalyFlag(loss_report_id=report.id, flag_type="processing_failed",
+                       severity="warning", reason=reason))
+    db.add(CaseHistory(loss_report_id=report.id, old_status="submitted",
+                       new_status="under_review", remarks=reason))
 
 
 async def dispatch_due_reports() -> None:
@@ -137,12 +174,14 @@ async def publish_ai_event(
     lat: float,
     lon: float,
     drone_object_name: str | None = None,
+    attempt: int = 1,
 ) -> None:
     """Publishes a loss_report_created event to the Redis Stream."""
     redis: aioredis.Redis = aioredis.from_url(redis_url, decode_responses=False)
     fields = {
         "loss_report_id": loss_report_id,
         "object_name": object_name,
+        "attempt": str(attempt),
         "lat": str(lat),
         "lon": str(lon),
     }

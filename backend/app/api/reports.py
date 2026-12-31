@@ -46,12 +46,18 @@ from app.services.draft_claim_service import DRAFT_STATUS
 from app.services.certificate_service import generate_certificate_pdf
 from app.services.exif_service import ExifGeoStatus, check_exif_geotag
 from app.services.export_service import generate_csv_export, generate_xlsx_export
+from app.services.report_dates import date_filters, local_time
+from app.services.scoring_service import EvidenceChecks, inbox_key, report_checks, review_priority
 from app.services.storage_service import generate_presigned_get_url, upload_bytes
 
 router = APIRouter(prefix="/reports", tags=["Loss Reports"])
 log = logging.getLogger(__name__)
 
-VALID_STATUSES = {"verified", "rejected", "more_info_required", "under_review"}
+TRANSITIONS = {
+    "under_review": {"verified", "rejected", "more_info_required"},
+    "more_info_required": {"under_review"},
+}
+VALID_STATUSES = set.union(*TRANSITIONS.values())
 
 CERTIFICATE_ELIGIBLE_STATUSES = {"verified"}
 
@@ -83,24 +89,24 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
     from geoalchemy2.shape import to_shape
     point = to_shape(report.location)
 
+    checks = report_checks(report)
+    flags_out = [
+        AnomalyFlagOut(
+            flag_type=f.flag_type, severity=f.severity, reason=f.reason,
+            score=float(f.score) if f.score is not None else None,
+        )
+        for f in report.anomaly_flags
+    ]
+    # The legacy ai_assessment contract requires a real quality measurement.
+    quality = checks.photo_quality if checks else (
+        report.evidence[0].quality_score if report.evidence else None
+    )
     ai_out = None
-    if report.evidence:
-        latest_weather = max((w for w in report.weather_events if w.anomaly_score is not None),
-                             key=lambda w: w.created_at, default=None)
-        flags_out = [
-            AnomalyFlagOut(
-                flag_type=f.flag_type,
-                severity=f.severity,
-                reason=f.reason,
-                score=float(f.score) if f.score is not None else None,
-            )
-            for f in report.anomaly_flags
-        ]
-        quality_score = float(report.evidence[0].quality_score)
+    if quality is not None:
         ai_out = AIAssessmentOut(
-            quality_score=quality_score,
-            rgb_vari=report.rgb_vari,
-            weather_correlation=float(latest_weather.anomaly_score) if latest_weather and latest_weather.anomaly_score is not None else None,
+            quality_score=float(quality),
+            rgb_vari=checks.vegetation if checks else report.rgb_vari,
+            weather_correlation=checks.weather if checks else None,
             anomaly_flags=flags_out,
         )
 
@@ -131,8 +137,12 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
             report.case_history, key=lambda item: item.timestamp, reverse=True
         ) if entry.changed_by and entry.old_status != entry.new_status), None),
         status=report.status,
-        priority=report.priority,
-        confidence_score=float(report.confidence_score),
+        priority=review_priority(report, checks),
+        confidence_score=report.confidence_score if checks is None else None,
+        evidence_checks=checks,
+        historical=checks is None,
+        manual_check_needed=checks.manual_check_needed if checks else False,
+        anomaly_flags=flags_out,
         location=LocationOut(lat=point.y, lng=point.x),
         evidence_image_url=image_url,
         ai_assessment=ai_out,
@@ -150,7 +160,7 @@ async def get_geo_summary(
     Groups loss_reports by (farm.district, farm.village), computes:
       - PostGIS centroid of all report locations in the cluster
       - Dominant incident_type (mode)
-      - Average AI confidence score
+      - Separate counts of historical claims and completed evidence checks
       - Average rainfall_mm, anomaly_score from weather_events
     Returns real weather data -- never placeholders.
     """
@@ -160,19 +170,29 @@ async def get_geo_summary(
                 f.district,
                 f.village,
                 COUNT(lr.id)                                          AS report_count,
-                AVG(lr.confidence_score)                              AS avg_confidence,
+                AVG(lr.confidence_score) FILTER (WHERE lr.evidence_checks IS NULL)
+                    AS historical_average,
+                COUNT(*) FILTER (WHERE lr.evidence_checks IS NULL) AS historical_count,
+                COUNT(lr.evidence_checks ->> 'photo_quality') AS photo_checks,
+                COUNT(lr.evidence_checks ->> 'integrity') AS integrity_checks,
+                COUNT(lr.evidence_checks ->> 'weather') AS weather_checks,
+                COUNT(lr.evidence_checks ->> 'vegetation') AS vegetation_checks,
+                COUNT(*) FILTER (WHERE (lr.evidence_checks ->> 'manual_check_needed')::boolean)
+                    AS manual_checks,
                 ST_Y(ST_AsText(ST_Centroid(ST_Collect(lr.location)))::geometry) AS centroid_lat,
                 ST_X(ST_AsText(ST_Centroid(ST_Collect(lr.location)))::geometry) AS centroid_lng,
                 AVG(we.rainfall_mm)                                   AS avg_rainfall,
                 AVG(we.max_temperature)                               AS avg_temperature,
                 AVG(we.wind_speed_kmh)                                AS avg_wind,
-                AVG(we.anomaly_score)                                 AS avg_anomaly,
+                AVG((lr.evidence_checks ->> 'weather')::numeric) AS avg_anomaly,
                 -- Pick the most recent event_type as representative
                 (SELECT we2.event_type
                  FROM weather_events we2
                  JOIN loss_reports lr2 ON we2.loss_report_id = lr2.id
                  JOIN farms f2 ON lr2.farm_id = f2.id
-                 WHERE lr2.status <> 'pending_farmer_confirmation' AND f2.district = f.district AND f2.village = f.village
+                 WHERE lr2.status <> 'pending_farmer_confirmation'
+                   AND lr2.evidence_checks ->> 'weather' IS NOT NULL
+                   AND f2.district = f.district AND f2.village = f.village
                  ORDER BY we2.timestamp DESC LIMIT 1
                 ) AS event_type,
                 -- Dominant incident_type by count
@@ -187,6 +207,7 @@ async def get_geo_summary(
             JOIN farms f ON lr.farm_id = f.id
             LEFT JOIN LATERAL (
                 SELECT * FROM weather_events WHERE loss_report_id = lr.id
+                  AND lr.evidence_checks ->> 'weather' IS NOT NULL
                 ORDER BY (anomaly_score IS NOT NULL) DESC, created_at DESC LIMIT 1
             ) we ON TRUE
             WHERE lr.status <> 'pending_farmer_confirmation'
@@ -233,7 +254,15 @@ async def get_geo_summary(
             lng=float(row["centroid_lng"]),
             report_count=int(row["report_count"]),
             dominant_incident_type=row["dominant_incident_type"] or "Unknown",
-            avg_confidence_score=round(float(row["avg_confidence"]), 1),
+            # Deprecated numeric field, never consumed by the map. No new scores.
+            avg_confidence_score=(round(float(row["historical_average"]), 1)
+                                  if row["historical_average"] is not None else -1),
+            historical_count=row["historical_count"],
+            photo_checks=row["photo_checks"],
+            integrity_checks=row["integrity_checks"],
+            weather_checks=row["weather_checks"],
+            vegetation_checks=row["vegetation_checks"],
+            manual_checks=row["manual_checks"],
             weather=WeatherSummary(
                 rainfall_mm=rainfall,
                 max_temperature=float(row["avg_temperature"]) if row["avg_temperature"] is not None else None,
@@ -252,7 +281,7 @@ async def get_loss_reports(
     _current_user: User = Depends(require_role("official", "admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """GET /api/reports -- Official inbox, ordered newest first."""
+    """GET /api/reports -- Official inbox, by review priority then oldest submission first."""
     result = await db.execute(
         select(LossReport)
         .where(LossReport.status != DRAFT_STATUS)
@@ -262,13 +291,11 @@ async def get_loss_reports(
             selectinload(LossReport.crop),
             selectinload(LossReport.evidence),
             selectinload(LossReport.ai_assessments),
-            selectinload(LossReport.weather_events),
             selectinload(LossReport.anomaly_flags),
             selectinload(LossReport.case_history),
         )
-        .order_by(LossReport.created_at.desc())
     )
-    reports = result.scalars().all()
+    reports = sorted(result.scalars().all(), key=inbox_key)
 
     data = [
         _build_report_out(r, r.farmer, r.farm, r.crop)
@@ -292,7 +319,6 @@ async def get_my_reports(
             selectinload(LossReport.crop),
             selectinload(LossReport.evidence),
             selectinload(LossReport.ai_assessments),
-            selectinload(LossReport.weather_events),
             selectinload(LossReport.anomaly_flags),
             selectinload(LossReport.case_history),
         )
@@ -356,13 +382,16 @@ async def submit_loss_report(
     if submission_id:
         existing = await db.scalar(select(LossReport).where(
             LossReport.farmer_id == current_user.id, LossReport.submission_id == submission_id
-        ))
+        ).options(selectinload(LossReport.anomaly_flags)))
         if existing:
             if draft_id and existing.id != draft_id:
                 raise HTTPException(409, "Submission already belongs to another claim.")
+            checks = report_checks(existing)
             return StandardResponse(status="success", data=ReportSubmitResponse(
-                id=existing.id, confidence_score=float(existing.confidence_score),
-                status=existing.status, priority=existing.priority,
+                id=existing.id, confidence_score=existing.confidence_score if checks is None else None,
+                status=existing.status, priority=review_priority(existing, checks),
+                evidence_checks=checks, historical=checks is None,
+                manual_check_needed=checks.manual_check_needed if checks else False,
             ))
 
     # -- Resolve or create Farm for this farmer ------------------------------
@@ -409,7 +438,7 @@ async def submit_loss_report(
 
     # -- Parse incident_time ----------------------------------------------------
     try:
-        parsed_time = datetime.fromisoformat(incident_time)
+        parsed_time = local_time(datetime.fromisoformat(incident_time))
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -418,7 +447,7 @@ async def submit_loss_report(
 
     # -- Create LossReport record -----------------------------------------------
     loss_report = draft or LossReport(
-        farmer_id=current_user.id, farm_id=farm.id, priority="medium", confidence_score=0.00,
+        farmer_id=current_user.id, farm_id=farm.id,
     )
     if draft:
         db.add(CaseHistory(loss_report_id=draft.id, old_status=DRAFT_STATUS,
@@ -564,6 +593,13 @@ async def submit_loss_report(
 
     upload_bytes(object_name, image_bytes, content_type=Image.MIME[probe.format])
     # The worker republishes this payload until evidence and checks commit together.
+    pending = EvidenceChecks()
+    # A confirmed draft starts its first farmer-submitted assessment here.
+    loss_report.evidence_checks = pending.model_dump()
+    # Legacy drafts can carry a non-null placeholder. Preserve their database values.
+    pending_priority = pending.priority(exif_result.status == ExifGeoStatus.MISMATCH)
+    if loss_report.confidence_score is None:
+        loss_report.priority = pending_priority
     loss_report.pending_evidence = {
         "object_name": object_name, "lat": lat, "lon": lng, "drone_object_name": drone_object_name,
     }
@@ -575,9 +611,9 @@ async def submit_loss_report(
         message="Loss report submitted. Evidence checks are queued.",
         data=ReportSubmitResponse(
             id=loss_report.id,
-            confidence_score=0.00,
+            confidence_score=None, evidence_checks=pending, manual_check_needed=True,
             status="submitted",
-            priority="medium",
+            priority=pending_priority,
         ),
     )
 
@@ -605,6 +641,8 @@ async def update_report_status(
         raise HTTPException(status_code=409, detail="Awaiting farmer confirmation.")
     if report.pending_evidence:
         raise HTTPException(status_code=409, detail="Evidence checks are still pending.")
+    if new_status not in TRANSITIONS.get(report.status, ()):
+        raise HTTPException(409, "That decision is not permitted from the current status.")
     if new_status in {"rejected", "more_info_required"} and not (remarks or "").strip():
         raise HTTPException(status_code=422, detail="Explain the decision to the farmer.")
     old_status = report.status
@@ -650,6 +688,7 @@ async def get_report_certificate(
             selectinload(LossReport.farm).selectinload(Farm.village_contact),
             selectinload(LossReport.crop),
             selectinload(LossReport.ai_assessments),
+            selectinload(LossReport.anomaly_flags),
         )
     )
     report = result.scalar_one_or_none()
@@ -711,6 +750,7 @@ async def export_reports(
         selectinload(LossReport.farmer),
         selectinload(LossReport.farm),
         selectinload(LossReport.crop),
+        selectinload(LossReport.anomaly_flags),
     )
 
     if status_filter:
@@ -719,22 +759,16 @@ async def export_reports(
     elif pmfby_ready_only:
         query = query.where(LossReport.status.in_(CERTIFICATE_ELIGIBLE_STATUSES))
 
-    if from_date:
-        try:
-            query = query.where(LossReport.incident_time >= datetime.fromisoformat(from_date))
-        except ValueError:
-            raise HTTPException(
-                status_code=422,
-                detail="from_date must be an ISO date (YYYY-MM-DD).",
-            )
-    if to_date:
-        try:
-            query = query.where(LossReport.incident_time <= datetime.fromisoformat(to_date))
-        except ValueError:
-            raise HTTPException(
-                status_code=422,
-                detail="to_date must be an ISO date (YYYY-MM-DD).",
-            )
+    try:
+        lower, upper, exclusive = date_filters(from_date, to_date)
+    except (ValueError, OverflowError):
+        raise HTTPException(422, "Use a valid ascending ISO date range (IST).")
+    if lower:
+        query = query.where(LossReport.incident_time >= lower)
+    if upper:
+        query = query.where(
+            LossReport.incident_time < upper if exclusive else LossReport.incident_time <= upper
+        )
 
     query = query.order_by(LossReport.incident_time.desc())
     result = await db.execute(query)

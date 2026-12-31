@@ -1,4 +1,6 @@
 "use client";
+
+import { EvidenceSummary } from "@/components/EvidenceSummary";
 import { useText } from "@/app/providers";
 
 import { useState, useEffect } from "react";
@@ -41,6 +43,7 @@ export default function FarmerClaimsPage() {
     queryKey: ["farmer-claims", owner],
     queryFn: () => apiService.getMyReports(),
     retry: false,
+    refetchInterval: query => query.state.data?.some(r => r.status === "submitted") ? 10_000 : false,
     enabled: !!owner,
   });
 
@@ -122,7 +125,7 @@ function DraftClaimCard({ claim }: { claim: LossReportOut }) {
       <div>
         <h3 className="font-semibold text-white">{claim.crop_type} {t("Possible crop loss", "संभावित फ़सल नुकसान")}</h3>
         <p className="text-xs text-zinc-400 flex items-center gap-1 mt-1">
-          <Calendar size={12} /> {new Date(claim.incident_time).toLocaleDateString()}
+          <Calendar size={12} /> {new Date(claim.incident_time).toLocaleDateString(undefined, { timeZone: "Asia/Kolkata" })}
         </p>
         <p className="text-xs text-amber-400 mt-1.5">
           {t("Weather event matched near your farm — add a photo to confirm this claim", "खेत के पास मौसम की घटना दर्ज हुई। पुष्टि के लिए फ़ोटो जोड़ें।")}
@@ -176,7 +179,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
         <div>
           <h3 className="font-semibold text-white">{claim.crop_type} Loss</h3>
           <p className="text-xs text-zinc-400 flex items-center gap-1 mt-1">
-            <Calendar size={12} /> {new Date(claim.incident_time).toLocaleDateString()}
+            <Calendar size={12} /> {new Date(claim.incident_time).toLocaleDateString(undefined, { timeZone: "Asia/Kolkata" })}
           </p>
         </div>
         <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${statusBg} ${statusColor}`}>
@@ -196,27 +199,19 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
               </div>
               <div>
                 <p className="text-sm font-medium text-white">{t("Claim Submitted", "दावा भेजा गया")}</p>
-                <p className="text-xs text-zinc-400 mt-0.5">{new Date(claim.incident_time).toLocaleString()}</p>
+                <p className="text-xs text-zinc-400 mt-0.5">{new Date(claim.incident_time).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })}</p>
                 <p className="text-xs text-zinc-500 mt-1">{t("Reason:", "कारण")} {claim.incident_type}</p>
               </div>
             </div>
 
             {/* Step 2: AI Verification */}
             <div className="relative">
-              <div className={`absolute -left-6 top-1 w-6 h-6 rounded-full border-2 flex items-center justify-center bg-card ${claim.ai_assessment ? 'border-primary' : 'border-zinc-700'}`}>
-                <Cpu size={12} className={claim.ai_assessment ? 'text-primary' : 'text-zinc-600'} />
+              <div className={`absolute -left-6 top-1 w-6 h-6 rounded-full border-2 flex items-center justify-center bg-card ${claim.evidence_checks?.completed ? 'border-primary' : 'border-zinc-700'}`}>
+                <Cpu size={12} className={claim.evidence_checks?.completed ? 'text-primary' : 'text-zinc-600'} />
               </div>
               <div>
-                <p className={`text-sm font-medium ${claim.ai_assessment ? 'text-white' : 'text-zinc-500'}`}>{t("Evidence checks", "प्रमाण की जाँच")}</p>
-                {claim.ai_assessment ? (
-                  <div className="mt-2 space-y-1">
-                    <p className="text-xs text-emerald-400">{t("Analysis Complete", "जाँच पूरी हुई")}</p>
-                    <p className="text-xs text-zinc-400">{t("Confidence Score:", "प्रमाण का स्कोर")} <span className="text-white">{claim.confidence_score}%</span></p>
-                    <p className="text-xs text-zinc-400">{t("Photo quality", "फ़ोटो की गुणवत्ता")} <span className="text-white">{claim.ai_assessment.quality_score}%</span></p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-zinc-600 mt-0.5">{t("Pending system analysis...", "जाँच बाकी है...")}</p>
-                )}
+                <p className={`text-sm font-medium ${claim.evidence_checks?.completed ? 'text-white' : 'text-zinc-500'}`}>{t("Evidence checks", "प्रमाण की जाँच")}</p>
+                <EvidenceSummary report={claim} />
               </div>
             </div>
 

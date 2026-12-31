@@ -22,6 +22,7 @@ class Settings(BaseSettings):
         return self
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    hindi_font_path: str | None = None
     weather_monitor_enabled: bool = False
     minio_public_endpoint: str | None = None
     minio_region: str = "us-east-1"

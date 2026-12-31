@@ -1,0 +1,12 @@
+**
+!app/
+!app/**
+!alembic/
+!alembic/**
+!alembic.ini
+!pyproject.toml
+!scripts/
+!scripts/__init__.py
+!scripts/bootstrap_admin.py
+**/__pycache__
+**/.env*

@@ -11,6 +11,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from app.services.report_dates import local_time
+from app.services.scoring_service import report_checks, review_priority
+
 if TYPE_CHECKING:
     from app.models.loss_report import LossReport
 
@@ -19,11 +22,13 @@ CERTIFICATE_ELIGIBLE_STATUSES = {"verified"}
 _COLUMNS = [
     "Report ID", "Farmer Name", "Farmer Phone", "Village", "District", "State",
     "Crop", "Incident Type", "Incident Date", "Status", "Priority",
-    "Confidence Score", "RGB VARI (proxy)", "Certificate Eligible",
+    "Assessment", "Manual check needed", "Checks completed", "Photo quality (0-100)",
+    "Integrity", "Weather corroboration (0-100)", "RGB VARI (proxy)", "Certificate Eligible",
 ]
 
 
 def _row_for(report: LossReport) -> list:
+    checks = report_checks(report)
     row = [
         str(report.id),
         report.farmer.name if report.farmer else "",
@@ -33,11 +38,12 @@ def _row_for(report: LossReport) -> list:
         report.farm.state if report.farm else "",
         report.crop.crop_type if report.crop else "",
         report.incident_type,
-        report.incident_time.strftime("%Y-%m-%d") if report.incident_time else "",
+        local_time(report.incident_time).strftime("%Y-%m-%d") if report.incident_time else "",
         report.status,
-        report.priority,
-        float(report.confidence_score) if report.confidence_score is not None else "",
-        float(report.rgb_vari) if report.rgb_vari is not None else "",
+        review_priority(report, checks),
+        "Current" if checks else "Historical",
+        ("Yes" if checks.manual_check_needed else "No") if checks else "Unavailable",
+        *(checks.display_values() if checks else ("Unavailable",) * 5),
         "Yes" if report.status in CERTIFICATE_ELIGIBLE_STATUSES else "No",
     ]
     # Keep user-entered spreadsheet values literal in both Excel and CSV readers.

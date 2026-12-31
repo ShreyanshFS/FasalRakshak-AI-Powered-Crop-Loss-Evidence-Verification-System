@@ -45,6 +45,8 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app.db.session import AsyncSessionLocal  # noqa: E402
+from app.schemas.auth import NewAccount  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 from app.services.auth_service import create_user, get_user_by_phone  # noqa: E402
 
 
@@ -93,6 +95,13 @@ def _credentials_from_env() -> tuple[str, str, str]:
 
 
 async def _create_admin(name: str, phone: str, password: str, language: str) -> None:
+    try:
+        NewAccount(name=name, phone=phone, password=password)
+    except ValidationError:
+        raise SystemExit(
+            "Use a name of 1-100 characters, a phone of 7-20 characters and a nonblank "
+            "password of at least 8 characters and at most 72 UTF-8 bytes."
+        ) from None
     async with AsyncSessionLocal() as db:
         existing = await get_user_by_phone(db, phone)
         if existing is not None:

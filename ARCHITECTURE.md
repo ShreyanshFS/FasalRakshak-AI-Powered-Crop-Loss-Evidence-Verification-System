@@ -106,7 +106,7 @@ sequenceDiagram
 To support advanced automation and integration, the architecture is expanding to include:
 - **Identity & Access Hardening (Phase 5)**: Transitioning to a database-backed, role-separated auth system with Redis-backed rate limiting, strict CORS constraints, and robust token revocation capabilities.
 - **Weather-Monitoring Background Job (Phase 6)**: A scheduled worker proactively querying Open-Meteo for severe weather events and triggering PostGIS spatial queries to automatically generate pre-filled draft claims for affected farms.
-- **Certificate Generation Service (Phase 7)**: A component to generate structured Verification Certificates (JSON/PDF) for verified claims, aggregating evidence, AI scoring, and weather correlation.
-- **PMFBY Handoff & Notification Mechanism (Phase 7)**: A batch export service compiling verified claims for official PMFBY office handoff (data export only), combined with a notification system to alert local Village Pradhans of processed batches.
+- **Certificate Generation Service (Implemented in Phase 7)**: A component to generate structured Verification Certificates (JSON/PDF) for verified claims, aggregating evidence, AI scoring, and weather correlation.
+- **PMFBY Handoff & Notification Mechanism (Implemented in Phase 7)**: A batch export service compiling verified claims for official PMFBY office handoff (data export only), combined with a notification system to alert local Village Pradhans of processed batches.
 
 *(Note: The AI auto-judgment decision engine built in Phase 2, which auto-approves claims with ≥80-85% confidence and auto-rejects those with ≤30-40% confidence or critical anomalies, remains the core autonomous routing mechanism.)*

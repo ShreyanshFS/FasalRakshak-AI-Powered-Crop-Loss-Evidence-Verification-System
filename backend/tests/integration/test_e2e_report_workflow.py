@@ -1,7 +1,7 @@
 """
 End-to-end integration test — Phase 4 / TESTING.md §2.
 
-Flow: farmer submits report (reused MinIO image) → AI pipeline scores it →
+Flow: farmer submits report (reused MinIO image) → worker checks evidence →
 official reviews inbox → official verifies/rejects → audit log written.
 
 Requires: docker compose up -d (Postgres, Redis, MinIO) and network for Open-Meteo.
@@ -62,7 +62,7 @@ async def _wait_for_ai_processing(
     timeout_sec: float = 45.0,
     poll_interval: float = 3.0,
 ) -> dict:
-    """Poll official inbox until confidence_score and ai_assessment are populated."""
+    """Poll official inbox until evidence processing finishes."""
     deadline = time.monotonic() + timeout_sec
     last_status = None
 
@@ -73,8 +73,7 @@ async def _wait_for_ai_processing(
         match = next((r for r in reports if r["id"] == report_id), None)
         if match:
             last_status = match
-            ai = match.get("ai_assessment")
-            if ai is not None and match["status"] == "under_review":
+            if match["status"] == "under_review":
                 return match
         await asyncio.sleep(poll_interval)
 
@@ -87,7 +86,7 @@ async def _wait_for_ai_processing(
 @pytest.mark.asyncio
 async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_session):
     """
-    Full workflow: submit → AI scores → official verifies with audit trail.
+    Full workflow: submit → worker checks evidence → official verifies with audit trail.
     Uses a real image reused from MinIO (not newly generated).
     """
     demo_images = load_demo_images(
@@ -139,13 +138,15 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
     submit_data = submit_resp.json()["data"]
     report_id = submit_data["id"]
     assert submit_data["status"] == "submitted"
-    assert submit_data["confidence_score"] == 0.0
+    assert submit_data["confidence_score"] is None
 
     # ── 2. Wait for Redis consumer + AI pipeline ─────────────────────────────
     report = await _wait_for_ai_processing(client, official_token, report_id)
 
     # ── 3. Assert AI scoring populated (no manual DB edits) ──────────────────
-    assert report["confidence_score"] > 0, "confidence_score should be computed by AI pipeline"
+    assert report["confidence_score"] is None
+    assert report["evidence_checks"]["completed"] >= 1
+    assert report["evidence_checks"]["vegetation"] is None
     ai = report["ai_assessment"]
     assert ai is not None, "ai_assessment block must be present after processing"
 
@@ -161,7 +162,7 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
         "Flood is a CV-covered incident type; mismatch flag would indicate a regression"
     )
 
-    # Status should reflect AI auto-verdict (under_review, auto_approved, or auto_rejected)
+    # Only a human reviewer can decide the claim.
     assert report["status"] == "under_review"
 
     # ── 4. Official verifies the claim ───────────────────────────────────────

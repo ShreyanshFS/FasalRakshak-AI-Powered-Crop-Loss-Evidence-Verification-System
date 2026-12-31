@@ -2,6 +2,7 @@
 import asyncio
 import uuid
 
+import httpx
 import pytest
 from sqlalchemy import select, func
 
@@ -46,6 +47,13 @@ async def test_retry_and_certificate(client, db_session):
     assert second.json()["data"]["id"] == rid
     report = await _wait_for_ai_processing(client, official["Authorization"].split()[1], rid)
     assert report["status"] == "under_review"
+    signed_url = report["evidence_image_url"]
+    async with httpx.AsyncClient(trust_env=False) as storage:
+        unsigned = await storage.get(signed_url.split("?", 1)[0])
+        assert unsigned.status_code == 403
+        photo = await storage.get(signed_url)
+        assert photo.status_code == 200
+        assert photo.content == images[-1][1]
     # Redeliver the actual stream payload, as after a crash before acknowledgement.
     from app.services.redis_client import get_redis_client
     from app.workers.consumer import _process_message

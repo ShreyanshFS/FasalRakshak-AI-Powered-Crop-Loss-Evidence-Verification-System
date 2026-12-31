@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, CloudRain, Fingerprint, Activity, Clock, Loader2, MapPin, Layers, Download, FileDown, X } from "lucide-react";
+import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, Clock, Loader2, MapPin, Layers, Download, FileDown, X } from "lucide-react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { EvidenceSummary } from "@/components/EvidenceSummary";
 import { useText } from "@/app/providers";
 import { logout } from "@/lib/session";
 import { apiError, apiService, WeatherSummary, GeoCluster } from "@/lib/api";
@@ -71,6 +72,7 @@ export default function OfficialDashboard() {
     queryKey: ["reports"],
     queryFn: () => apiService.getReports(),
     retry: false,
+    refetchInterval: query => query.state.data?.some(r => r.status === "submitted") ? 10_000 : false,
     enabled: authReady,
   });
 
@@ -176,7 +178,7 @@ export default function OfficialDashboard() {
               <div className="flex justify-between items-start mb-2">
                 <h3 className="font-semibold text-white">{report.farmer_name}</h3>
                 <span className="text-xs text-zinc-500 flex items-center gap-1">
-                  <Clock size={12}/> {new Date(report.incident_time).toLocaleDateString()}
+                  <Clock size={12}/> {new Date(report.incident_time).toLocaleDateString(undefined, { timeZone: "Asia/Kolkata" })}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-sm mb-3">
@@ -185,14 +187,11 @@ export default function OfficialDashboard() {
                   {report.status.replace("_", " ")}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Activity size={14} className={report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"} />
-                  <span className={`text-sm font-bold ${report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"}`}>
-                    {report.confidence_score}% {t("Evidence", "प्रमाण")}
-                  </span>
-                </div>
-              </div>
+              <p className="text-xs mb-1 font-semibold text-zinc-200">
+                {report.priority === "critical" ? t("Critical", "अति आवश्यक")
+                  : report.priority === "high" ? t("High", "उच्च") : t("Medium", "मध्यम")}
+              </p>
+              <EvidenceSummary report={report} compact />
             </div>
           ))}
           {visible?.length === 0 && <p className="text-center text-zinc-500 py-8">{t("No reports found.", "कोई रिपोर्ट नहीं मिली।")}</p>}
@@ -237,16 +236,25 @@ export default function OfficialDashboard() {
                       {t("Certificate", "प्रमाणपत्र")}
                     </button>
                   )}
+                  {selectedReport.status === "more_info_required" && (
+                    <button
+                      onClick={() => handleStatusUpdate("under_review")}
+                      disabled={mutation.isPending}
+                      className="text-sm text-primary"
+                    >
+                      {t("Resume review", "जाँच फिर शुरू करें")}
+                    </button>
+                  )}
                   <button
                     onClick={() => handleStatusUpdate("verified")}
-                    disabled={mutation.isPending}
+                    disabled={mutation.isPending || selectedReport.status !== "under_review"}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition-colors border border-emerald-500/20 disabled:opacity-50"
                   >
                     <CheckCircle2 size={16} /> {t("Approve", "स्वीकृत करें")}
                   </button>
                   <button
                     onClick={() => handleStatusUpdate("rejected")}
-                    disabled={mutation.isPending}
+                    disabled={mutation.isPending || selectedReport.status !== "under_review"}
                     className="flex items-center gap-2 px-5 py-2 rounded-xl font-semibold bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors border border-red-500/20 disabled:opacity-50"
                   >
                     <XCircle size={16} /> {t("Reject", "अस्वीकार करें")}
@@ -281,51 +289,21 @@ export default function OfficialDashboard() {
                 )}
               </div>
 
-              {/* AI Score Breakdown */}
+              {/* Evidence checks */}
               <div className="col-span-1 flex flex-col gap-4">
                 <div className="bg-card p-6 rounded-2xl border-t-4 border-t-primary shadow-xl">
-                  <h3 className="text-zinc-400 text-sm font-medium mb-1">{t("Composite Evidence score", "प्रमाण का संयुक्त स्कोर")}</h3>
-                  <div className="text-5xl font-display font-bold text-white mb-4">
-                    {selectedReport.confidence_score}<span className="text-xl text-zinc-500">%</span>
-                  </div>
-
-                  {selectedReport.ai_assessment ? (
-                    <div className="space-y-4">
-                      <p className="text-xs text-zinc-300">{t("Damage assessment requires official review.", "नुकसान का आकलन अधिकारी करेंगे।")}</p>
-                      <div className="flex justify-between text-xs">
-                        <span>{t("RGB VARI (proxy)", "आरजीबी VARI (अनुमान)")}</span>
-                        <span>{selectedReport.ai_assessment.rgb_vari?.toFixed(4) ?? t("Unavailable", "उपलब्ध नहीं")}</span>
-                      </div>
-                      <div className="flex justify-between text-xs">
-                        <span className="flex gap-1"><CloudRain size={12}/> {t("Weather match", "मौसम का मिलान")}</span>
-                        <span>{selectedReport.ai_assessment.weather_correlation == null
-                          ? t("Unavailable", "उपलब्ध नहीं") : selectedReport.ai_assessment.weather_correlation + "%"}</span>
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-zinc-400 flex items-center gap-1"><Fingerprint size={12}/> {t("Quality (Blur)", "फ़ोटो की स्पष्टता")}</span>
-                          <span className="text-emerald-400">{selectedReport.ai_assessment.quality_score}%</span>
-                        </div>
-                        <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-400 transition-all duration-1000" style={{ width: `${selectedReport.ai_assessment.quality_score}%` }} />
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-zinc-500 animate-pulse flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> {t("Evidence checks pending...", "प्रमाण की जाँच बाकी है...")}</p>
-                  )}
+                  <h3 className="text-zinc-400 text-sm font-medium mb-3">{t("Evidence checks", "प्रमाण की जाँच")}</h3>
+                  <EvidenceSummary report={selectedReport} />
+                  <p className="mt-4 text-xs text-zinc-300">{t("Damage assessment requires official review.", "नुकसान का आकलन अधिकारी करेंगे।")}</p>
                 </div>
 
                 <div className="bg-card p-6 rounded-2xl flex-1 shadow-xl overflow-y-auto">
                   <h3 className="text-zinc-400 text-sm font-medium mb-4">{t("Integrity Flags", "जाँच के संकेत")}</h3>
 
-                  {selectedReport.ai_assessment?.anomaly_flags.length === 0 ? (
-                    <div className="flex items-start gap-3 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                      <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
-                      <p className="text-xs leading-relaxed">{t("No warnings from completed checks.", "कोई चेतावनी नहीं मिली।")}</p>
-                    </div>
+                  {selectedReport.anomaly_flags.length === 0 ? (
+                    <p className="text-xs text-zinc-400">{t("No flags recorded.", "कोई संकेत दर्ज नहीं है।")}</p>
                   ) : (
-                    selectedReport.ai_assessment?.anomaly_flags.map((flag, i) => (
+                    selectedReport.anomaly_flags.map((flag, i) => (
                       <div key={i} className={`flex items-start gap-3 p-3 rounded-lg border mb-3 ${
                         flag.severity === 'critical' ? 'bg-red-500/10 border-red-500/20 text-red-500' :
                         'bg-warning/10 border-warning/20 text-warning'
@@ -473,7 +451,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
               <p className="text-zinc-400">{t("Claims included:", "कुल दावे")} <span className="text-white">{result?.claim_count}</span></p>
               {result && result.claim_count > 0 && (
                 <button className="text-primary" onClick={() => downloadBlob(
-                  new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
+                  new Blob([JSON.stringify(result, (key, value) => key === "confidence_score" ? undefined : value, 2)], { type: "application/json" }),
                   "verified-claims-" + result.batch_id + ".json")}>
                   {t("Download verified claims (JSON)", "सत्यापित दावे डाउनलोड करें (JSON)")}
                 </button>
@@ -500,7 +478,7 @@ function BatchExportModal({ onClose }: { onClose: () => void }) {
                     </div>
                     <div className="flex justify-between text-zinc-500">
                       <span>{claim.village}</span>
-                      <span>{claim.confidence_score}% confidence</span>
+                      <EvidenceSummary report={claim} />
                     </div>
                   </div>
                 ))}
@@ -645,7 +623,12 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
           district:               cluster.district,
           report_count:           cluster.report_count,
           dominant_incident_type: cluster.dominant_incident_type,
-          avg_confidence_score:   cluster.avg_confidence_score,
+          historical_count: cluster.historical_count,
+          photo_checks: cluster.photo_checks,
+          integrity_checks: cluster.integrity_checks,
+          weather_checks: cluster.weather_checks,
+          vegetation_checks: cluster.vegetation_checks,
+          manual_checks: cluster.manual_checks,
           color,
           rainfall_mm:            cluster.weather.rainfall_mm,
           max_temperature:        cluster.weather.max_temperature,
@@ -743,10 +726,9 @@ function buildPopupHTML(p: PopupData): string {
     p.correlation_narrative?.includes("strong") ? "#10b981" :
     p.correlation_narrative?.includes("Moderate") ? "#f59e0b" : "#f87171";
 
-  const confColor = p.avg_confidence_score >= 75 ? "#10b981" :
-                    p.avg_confidence_score >= 45 ? "#f59e0b" : "#f87171";
-
-  const confBar = Math.round(p.avg_confidence_score ?? 0);
+  const current = p.report_count - p.historical_count;
+  const completed = p.photo_checks + p.integrity_checks + p.weather_checks + p.vegetation_checks;
+  const count = (n: number) => current ? n + "/" + current : "Unavailable";
 
   return `
     <div style="font-family: 'Inter', sans-serif; color: #e4e4e7; padding: 2px;">
@@ -767,26 +749,24 @@ function buildPopupHTML(p: PopupData): string {
       </div>
 
       <div style="margin-bottom:10px;">
-        <div style="display:flex; justify-content:space-between; font-size:11px; color:#a1a1aa; margin-bottom:4px;">
-          <span>Avg Evidence score</span>
-          <span style="color:${confColor}; font-weight:700;">${confBar}%</span>
-        </div>
-        <div style="height:5px; background:#27272a; border-radius:99px; overflow:hidden;">
-          <div style="height:100%; width:${confBar}%; background:${confColor}; border-radius:99px; transition:width 0.6s;"></div>
-        </div>
+        <div>Historical: ${p.historical_count} · Current: ${current}</div>
+        <div>Checks completed: ${current ? completed + "/" + current * 4 : "Unavailable"}</div>
+        <div>Photo quality: ${count(p.photo_checks)} · Integrity: ${count(p.integrity_checks)}</div>
+        <div>Weather: ${count(p.weather_checks)} · RGB VARI: ${count(p.vegetation_checks)}</div>
+        <div>Manual check needed: ${p.manual_checks}</div>
       </div>
 
       <div style="background:#18181b; border-radius:10px; padding:10px; margin-bottom:10px; border:1px solid #27272a;">
         <div style="font-size:11px; color:#71717a; margin-bottom:6px; font-weight:600; text-transform:uppercase; letter-spacing:0.05em;">Weather Data</div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; font-size:11px;">
           <span style="color:#a1a1aa;">🌧 Rainfall</span>
-          <span style="color:#e4e4e7; text-align:right;">${p.rainfall_mm != null ? p.rainfall_mm.toFixed(1) + "mm" : "—"}</span>
+          <span style="color:#e4e4e7; text-align:right;">${p.rainfall_mm != null ? p.rainfall_mm.toFixed(1) + "mm" : "Unavailable"}</span>
           <span style="color:#a1a1aa;">🌡 Max Temp</span>
-          <span style="color:#e4e4e7; text-align:right;">${p.max_temperature != null ? p.max_temperature.toFixed(1) + "°C" : "—"}</span>
+          <span style="color:#e4e4e7; text-align:right;">${p.max_temperature != null ? p.max_temperature.toFixed(1) + "°C" : "Unavailable"}</span>
           <span style="color:#a1a1aa;">💨 Wind</span>
-          <span style="color:#e4e4e7; text-align:right;">${p.wind_speed_kmh != null ? p.wind_speed_kmh.toFixed(1) + " km/h" : "—"}</span>
+          <span style="color:#e4e4e7; text-align:right;">${p.wind_speed_kmh != null ? p.wind_speed_kmh.toFixed(1) + " km/h" : "Unavailable"}</span>
           <span style="color:#a1a1aa;">📊 Anomaly</span>
-          <span style="color:#e4e4e7; text-align:right;">${p.anomaly_score != null ? p.anomaly_score.toFixed(0) + "%" : "—"}</span>
+          <span style="color:#e4e4e7; text-align:right;">${p.anomaly_score != null ? p.anomaly_score.toFixed(0) + "%" : "Unavailable"}</span>
         </div>
       </div>
 

@@ -21,7 +21,24 @@ export interface AIAssessmentOut {
   anomaly_flags: AnomalyFlagOut[];
 }
 
-export interface LossReportOut {
+export interface EvidenceChecks {
+  photo_quality: number | null;
+  integrity: "duplicate" | "no_duplicate_detected" | null;
+  weather: number | null;
+  vegetation: number | null;
+  completed: number;
+  total: number;
+  errors: string[];
+}
+
+export interface Assessment {
+  evidence_checks: EvidenceChecks | null;
+  historical: boolean;
+  manual_check_needed: boolean;
+}
+
+export interface LossReportOut extends Assessment {
+  anomaly_flags: AnomalyFlagOut[];
   review_remarks?: string | null;
   id: string;
   farmer_name: string;
@@ -34,7 +51,7 @@ export interface LossReportOut {
   incident_time: string;
   status: string;
   priority: string;
-  confidence_score: number;
+  confidence_score: number | null;
   location: LocationOut;
   evidence_image_url: string | null;
   ai_assessment: AIAssessmentOut | null;
@@ -57,7 +74,12 @@ export interface GeoCluster {
   lng: number;
   report_count: number;
   dominant_incident_type: string;
-  avg_confidence_score: number;
+  historical_count: number;
+  photo_checks: number;
+  integrity_checks: number;
+  weather_checks: number;
+  vegetation_checks: number;
+  manual_checks: number;
   weather: WeatherSummary;
 }
 
@@ -85,7 +107,7 @@ export interface BatchExportPradhanContact {
   phone: string | null;
 }
 
-export interface BatchExportClaim {
+export interface BatchExportClaim extends Assessment {
   claim_id: string;
   farmer_name: string;
   farmer_phone: string;
@@ -96,7 +118,7 @@ export interface BatchExportClaim {
   incident_type: string;
   incident_time: string;
   status: string;
-  confidence_score: number;
+  confidence_score: number | null;
   damage_percentage: number | null;
   weather_correlation: number | null;
   rgb_vari: number | null;
@@ -173,7 +195,7 @@ export const apiService = {
   },
 
   submitReport: async (data: FormData) => {
-    const res = await api.post<StandardResponse<{ id: string; confidence_score: number }>>(
+    const res = await api.post<StandardResponse<{ id: string; confidence_score: number | null }>>(
       "/reports/submit",
       data,
       { headers: { "Content-Type": "multipart/form-data" } }

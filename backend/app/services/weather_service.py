@@ -19,10 +19,9 @@ from app.config import settings
 # with the reported loss cause.  The 8 canonical types match the farmer dropdown
 # and GIS Map legend.  Legacy labels are kept as aliases for backward compat.
 _THRESHOLDS: dict[str, dict[str, float]] = {
-    # ── Canonical 8 ──
+    # Weather cannot corroborate pest outbreaks.
     "Flood":                       {"rainfall_mm": 20.0, "wind_speed_kmh": 0.0},
     "Drought":                     {"rainfall_mm": 0.0,  "wind_speed_kmh": 0.0},   # inverted (low rain = high score)
-    "Pest Outbreak":               {"rainfall_mm": 0.0,  "wind_speed_kmh": 0.0},
     "Hail":                        {"rainfall_mm": 5.0,  "wind_speed_kmh": 40.0},
     "Fire":                        {"rainfall_mm": 0.0,  "wind_speed_kmh": 10.0},  # high temp focus
     "Frost":                       {"rainfall_mm": 0.0,  "wind_speed_kmh": 0.0},   # inverted (low temp = high score)
@@ -69,11 +68,13 @@ def _compute_anomaly_score(
     rainfall: float,
     wind: float,
     temp: float,
-) -> float:
+) -> float | None:
     """
     Computes 0–100 weather anomaly correlation score.
     Score reflects how well the observed weather supports the reported incident type.
     """
+    if incident_type == "Pest Outbreak":
+        return None
     thresholds = _THRESHOLDS.get(incident_type, _THRESHOLDS["default"])
 
     # Drought is inverse — low rainfall should score high
@@ -113,11 +114,13 @@ async def fetch_weather_correlation(
     lon: float,
     incident_date: date,
     incident_type: str,
-) -> WeatherResult:
+) -> WeatherResult | None:
     """
     Queries Open-Meteo Historical Archive API.
     Returns rainfall (mm), max temp (°C), max wind speed (km/h), and derived anomaly score.
     """
+    if incident_type == "Pest Outbreak":
+        return None
     date_str = incident_date.strftime("%Y-%m-%d")
     params = {
         "latitude": lat,
@@ -133,7 +136,10 @@ async def fetch_weather_correlation(
         resp.raise_for_status()
         data = resp.json()
 
-    daily = data.get("daily", {})
+    daily = data["daily"]
+    if any(not daily[key] or daily[key][0] is None
+           for key in ("rain_sum", "temperature_2m_max", "wind_speed_10m_max")):
+        return None
     rainfall = float(daily["rain_sum"][0])
     temp = float(daily["temperature_2m_max"][0])
     wind = float(daily["wind_speed_10m_max"][0])
@@ -141,6 +147,8 @@ async def fetch_weather_correlation(
     event_type = _derive_event_type(rainfall, wind, temp)
     anomaly_score = _compute_anomaly_score(incident_type, rainfall, wind, temp)
 
+    if anomaly_score is None:
+        return None
     return WeatherResult(
         rainfall_mm=round(rainfall, 2),
         max_temperature=round(temp, 1),

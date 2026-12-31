@@ -1,35 +1,80 @@
-"""Evidence review priority. Missing measurements carry no weight."""
+"""Record independent observations for human review. Never infer claim validity."""
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from typing import Literal
 
-@dataclass
-class ScoreBreakdown:
-    quality_score: float          # Q: 0–100
-    weather_correlation: float | None    # W: 0–100
-    integrity_score: float        # A: 0 or 100
-    ndvi_damage_score: float | None  # N: 0–100, None if no drone reading
-    ndvi_is_proxy: bool           # True if N came from an RGB-only proxy
-                                   # (e.g. VARI) rather than real NIR-based
-                                   # NDVI. Always False when ndvi_damage_score
-                                   # is None. Officials reviewing a report
-                                   # should treat a proxy score as a rougher
-                                   # approximation than true NDVI.
-    composite_score: float        # final 0–100
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+Check = Literal["photo_quality", "integrity", "weather", "vegetation", "location"]
 
 
-def _ndvi_to_damage_score(ndvi_score: float) -> float:
-    """
-    Converts a raw NDVI reading (-1.0 to 1.0) into a 0-100 "damage
-    corroboration" score, where lower NDVI (stressed/sparse/absent
-    vegetation) yields a HIGHER score.
+class EvidenceChecks(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    version: int = 1
+    photo_quality: float | None = Field(None, ge=0, le=100)
+    integrity: Literal["duplicate", "no_duplicate_detected"] | None = None
+    weather: float | None = Field(None, ge=0, le=100)
+    vegetation: float | None = Field(None, ge=-1, le=1, description="Informational RGB VARI")
+    errors: list[Check] = Field(default_factory=list)
 
-    Clamps input to [-1.0, 1.0] first in case of sensor noise, then
-    maps linearly: NDVI -1.0 -> 100, NDVI +1.0 -> 0.
-    """
-    clamped = max(-1.0, min(1.0, ndvi_score))
-    return round(((1.0 - clamped) / 2.0) * 100.0, 2)
+    @computed_field
+    @property
+    def completed(self) -> int:
+        return sum(value is not None for value in (
+            self.photo_quality, self.integrity, self.weather, self.vegetation
+        ))
+
+    @computed_field
+    @property
+    def total(self) -> int:
+        return 4
+
+    @computed_field
+    @property
+    def manual_check_needed(self) -> bool:
+        return bool(self.errors) or self.completed == 0
+
+    def priority(self, critical: bool) -> str:
+        if critical or self.integrity == "duplicate":
+            return "critical"
+        return "high" if self.manual_check_needed else "medium"
+
+    def display_values(self) -> tuple:
+        missing = "Unavailable"
+        return (
+            f"{self.completed}/{self.total}",
+            self.photo_quality if self.photo_quality is not None else missing,
+            {"duplicate": "Duplicate detected", "no_duplicate_detected": "No duplicate detected"}
+            .get(self.integrity, missing),
+            self.weather if self.weather is not None else missing,
+            self.vegetation if self.vegetation is not None else missing,
+        )
+
+
+def report_checks(report) -> EvidenceChecks | None:
+    # Missing snapshots are historical. Never infer successful checks from absent flags.
+    if report.evidence_checks is None:
+        return None
+    return EvidenceChecks.model_validate(report.evidence_checks)
+
+
+def review_priority(report, checks: EvidenceChecks | None) -> str:
+    critical = any(flag.severity == "critical" or flag.flag_type == "image_duplicate"
+                   for flag in report.anomaly_flags)
+    if checks is None:
+        return "critical" if critical else "medium"
+    return checks.priority(critical)
+
+
+def inbox_key(report):
+    priority = review_priority(report, report_checks(report))
+    # A weather draft can predate the farmer submission by days.
+    submitted = min((entry.timestamp for entry in report.case_history
+                     if entry.new_status == "submitted"
+                     and entry.old_status == "pending_farmer_confirmation"),
+                    default=report.created_at)
+    return ({"critical": 0, "high": 1, "medium": 2}[priority], submitted, report.id)
 
 
 def compute_rgb_vari(image_bytes: bytes) -> float:
@@ -39,10 +84,7 @@ def compute_rgb_vari(image_bytes: bytes) -> float:
     Phase E per the NDVI approach decision (see module docstring).
 
     VARI = (G - R) / (G + R - B), averaged over all pixels. Shares NDVI's
-    direction (higher = healthier/greener vegetation) and typically falls
-    in a similar numeric range, so its output can be passed directly as
-    `ndvi_score` to compute_confidence() — but callers MUST also set
-    ndvi_is_proxy=True, since this is an approximation, not true NDVI.
+    direction but does not measure damage or determine priority.
 
     This is intentionally dependency-light (PIL + a plain Python loop over
     a downsampled pixel grid, no numpy/cv2 requirement beyond what PIL
@@ -82,36 +124,3 @@ def compute_rgb_vari(image_bytes: bytes) -> float:
 
     mean_vari = total / count
     return max(-1.0, min(1.0, mean_vari))
-
-
-def compute_confidence(
-    quality_score: float,
-    weather_anomaly_score: float | None,
-    has_duplicate_flag: bool,
-    ndvi_score: float | None = None,
-    ndvi_is_proxy: bool = False,
-) -> ScoreBreakdown:
-    quality = max(0.0, min(100.0, quality_score))
-    integrity = 0.0 if has_duplicate_flag else 100.0
-    # Preserve relative weights of measured signals. RGB proxies are informational only.
-    signals = [(quality, 25), (integrity, 15)]
-    if weather_anomaly_score is not None:
-        signals.append((weather_anomaly_score, 25))
-    damage = None
-    if ndvi_score is not None and not ndvi_is_proxy:
-        damage = _ndvi_to_damage_score(ndvi_score)
-        signals.append((damage, 20))
-    composite = sum(value * weight for value, weight in signals) / sum(w for _, w in signals)
-    return ScoreBreakdown(quality, weather_anomaly_score, integrity, damage,
-                          ndvi_is_proxy, round(composite, 2))
-
-
-def derive_priority(composite_score: float, has_critical_flags: bool) -> str:
-    """Derives claim priority from composite score and fraud flag presence."""
-    if has_critical_flags:
-        return "critical"
-    if composite_score >= 80.0:
-        return "high"
-    if composite_score >= 55.0:
-        return "medium"
-    return "low"

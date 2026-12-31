@@ -93,7 +93,7 @@ function ClaimForm() {
           const draft = claims.find(c => c.id === draftId && c.status === "pending_farmer_confirmation");
           if (!draft) throw new Error("Draft unavailable");
           const date = new Date(draft.incident_time);
-          setIncidentTime(new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+          setIncidentTime(new Date(date.getTime() + 330 * 60000).toISOString().slice(0, 16));
           setCropType(draft.crop_type);
           setIncidentType(draft.incident_type);
           setGeocodeData({ village: draft.village, district: draft.district, state: draft.state });
@@ -170,7 +170,7 @@ function ClaimForm() {
     }
 
     const { village, district, state } = geocodeData;
-    if (!incidentTime || Date.parse(incidentTime) > Date.now()) {
+    if (!incidentTime || Date.parse(incidentTime + "+05:30") > Date.now()) {
       alert(t("Enter the actual incident time, up to the current time.", "नुकसान का सही समय दर्ज करें। भविष्य का समय नहीं चुनें।"));
       return;
     }
@@ -183,7 +183,7 @@ function ClaimForm() {
       state,
       lat: location.lat,
       lng: location.lng,
-      incidentTime: new Date(incidentTime).toISOString(),
+      incidentTime: new Date(incidentTime + "+05:30").toISOString(),
       description: "",
       draftId,
       photo: imageFile,
@@ -254,7 +254,7 @@ function ClaimForm() {
 
         {step === 1 && (
           <div className="space-y-6 flex-1 flex flex-col animate-in fade-in slide-in-from-bottom-4">
-            <label className="grid gap-2 text-sm text-zinc-300">{t("When did the damage happen?", "नुकसान कब हुआ?")}
+            <label className="grid gap-2 text-sm text-zinc-300">{t("When did the damage happen? (IST)", "नुकसान कब हुआ? (भारतीय समय)")}
               <input type="datetime-local" required className="bg-input p-4 rounded-xl text-white"
                 value={incidentTime} onChange={e => setIncidentTime(e.target.value)} />
             </label>

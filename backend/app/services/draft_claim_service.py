@@ -114,7 +114,7 @@ async def generate_draft_claims_for_event(db: AsyncSession, event: WeatherEvent)
             location=farm.location,
             status=DRAFT_STATUS,
             priority="medium",
-            confidence_score=0.00,
+            evidence_checks={},
         )
         db.add(draft)
         await db.flush()  # need draft.id for the linked WeatherEvent below

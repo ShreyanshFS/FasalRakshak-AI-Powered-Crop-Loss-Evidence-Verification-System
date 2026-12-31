@@ -180,7 +180,8 @@ async def refresh(body: RefreshTokenRequest, db: AsyncSession = Depends(get_db))
             detail="User no longer exists.",
         )
 
-    await revoke_refresh_token(db, body.refresh_token)
+    # The lookup holds a row lock. create_refresh_token commits both changes together.
+    record.revoked = True
     new_access_token = create_access_token(user.id, user.role, user.name)
     new_refresh_token = await create_refresh_token(db, user.id)
 

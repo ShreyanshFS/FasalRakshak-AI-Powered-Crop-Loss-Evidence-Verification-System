@@ -12,6 +12,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from app.services.hindi_pdf import pdf_field
+from app.services.report_dates import local_time
+from app.services.scoring_service import report_checks, review_priority
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -69,11 +72,19 @@ def generate_certificate_pdf(
         "Issued for PMFBY (Pradhan Mantri Fasal Bima Yojana) claim handoff", subtitle_style
     ))
 
+    checks = report_checks(report)
+    count, quality, integrity, weather, vari = (
+        checks.display_values() if checks else ("Unavailable",) * 5
+    )
     header_table = Table(
         [
             ["Certificate ID:", cert_id, "Issued:", issued_at.strftime("%d %b %Y, %H:%M UTC")],
             ["Claim Status:", report.status.replace("_", " ").title(),
-             "Confidence Score:", f"{float(report.confidence_score):.1f} / 100"],
+             "Assessment:", "Current" if checks else "Historical"],
+            ["Checks completed:", count, "Photo (0-100):", str(quality)],
+            ["Integrity:", integrity, "Weather (0-100):", str(weather)],
+            ["RGB VARI (proxy):", str(vari), "Manual check:",
+             ("Needed" if checks.manual_check_needed else "No") if checks else "Unavailable"],
         ],
         colWidths=[35 * mm, 55 * mm, 35 * mm, 45 * mm],
     )
@@ -88,9 +99,9 @@ def generate_certificate_pdf(
     story.append(Paragraph("Farmer Details", section_style))
     farmer_table = Table(
         [
-            ["Name:", farmer.name, "Phone:", farmer.phone],
-            ["Village:", farm.village, "District:", farm.district],
-            ["State:", farm.state, "Farm Area:", f"{farm.area_acres:.2f} acres" if farm.area_acres is not None else "Not provided"],
+            ["Name:", pdf_field(farmer.name), "Phone:", farmer.phone],
+            ["Village:", pdf_field(farm.village), "District:", pdf_field(farm.district)],
+            ["State:", pdf_field(farm.state), "Farm Area:", f"{farm.area_acres:.2f} acres" if farm.area_acres is not None else "Not provided"],
         ],
         colWidths=[30 * mm, 55 * mm, 30 * mm, 55 * mm],
     )
@@ -105,9 +116,9 @@ def generate_certificate_pdf(
     story.append(Paragraph("Claim Details", section_style))
     claim_table = Table(
         [
-            ["Crop:", crop.crop_type, "Incident Type:", report.incident_type],
-            ["Incident Date:", report.incident_time.strftime("%d %b %Y"),
-             "Priority:", report.priority.title()],
+            ["Crop:", pdf_field(crop.crop_type), "Incident Type:", pdf_field(report.incident_type)],
+            ["Incident Date:", local_time(report.incident_time).strftime("%d %b %Y"),
+             "Priority:", review_priority(report, checks).title()],
         ],
         colWidths=[30 * mm, 55 * mm, 30 * mm, 55 * mm],
     )
@@ -123,7 +134,7 @@ def generate_certificate_pdf(
     if village_contact:
         pradhan_table = Table(
             [
-                ["Pradhan Name:", village_contact.pradhan_name],
+                ["Pradhan Name:", pdf_field(village_contact.pradhan_name)],
                 ["Pradhan Phone:", village_contact.pradhan_phone],
             ],
             colWidths=[40 * mm, 130 * mm],

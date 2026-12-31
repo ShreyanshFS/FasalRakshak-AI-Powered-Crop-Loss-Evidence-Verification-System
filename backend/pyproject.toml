@@ -19,7 +19,7 @@ dependencies = [
 
     # Auth & Security
     "python-jose[cryptography]>=3.3.0",
-    "passlib[bcrypt]>=1.7.4",
+    "bcrypt>=4.1.2",
 
     # Pydantic & Settings
     "pydantic>=2.6.0",
@@ -35,8 +35,6 @@ dependencies = [
     "pillow>=10.2.0",
     "imagehash>=4.3.1",
     "opencv-python-headless>=4.9.0",
-    "torch>=2.2.0",
-    "torchvision>=0.17.0",
     "numpy>=1.26.4",
 
     # Weather API

@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  --font-inter: "Inter Variable";
+  --font-outfit: "Outfit Variable";
   /* High-contrast premium dark theme per UI_UX_SPECIFICATION.md */
   --background: #020617; /* Dark Slate */
   --foreground: #f8fafc;

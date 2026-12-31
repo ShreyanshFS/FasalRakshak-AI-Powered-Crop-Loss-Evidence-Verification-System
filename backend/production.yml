@@ -1,0 +1,40 @@
+# Overlay for docker-compose.yml. Only Caddy accepts traffic from the internet.
+name: fasalproduction
+services:
+  postgres:
+    build:
+      dockerfile: production-postgres.Dockerfile
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://fasalrakshak:${POSTGRES_PASSWORD:?required}@postgres:5432/fasalrakshak
+      REDIS_URL: redis://:${REDIS_PASSWORD:?required}@redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=5)"]
+      interval: 10s
+      retries: 12
+  web:
+    build: ../frontend
+    restart: unless-stopped
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_HOST: ${APP_HOST:?required}
+      FILES_HOST: ${MINIO_PUBLIC_ENDPOINT:?required}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      api: {condition: service_healthy}
+      web: {condition: service_started}
+volumes:
+  certificates:

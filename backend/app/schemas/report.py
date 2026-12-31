@@ -3,6 +3,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
+from app.services.scoring_service import EvidenceChecks
+
 
 class LocationOut(BaseModel):
     lat: float
@@ -24,6 +26,7 @@ class AIAssessmentOut(BaseModel):
 
 
 class LossReportOut(BaseModel):
+    anomaly_flags: list[AnomalyFlagOut] = Field(default_factory=list)
     review_remarks: str | None = None
     id: uuid.UUID
     farmer_name: str
@@ -36,7 +39,10 @@ class LossReportOut(BaseModel):
     incident_time: datetime
     status: str
     priority: str
-    confidence_score: float
+    confidence_score: float | None
+    historical: bool = False
+    evidence_checks: EvidenceChecks | None = None
+    manual_check_needed: bool = False
     location: LocationOut
     evidence_image_url: str | None = None
     ai_assessment: AIAssessmentOut | None = None
@@ -46,7 +52,10 @@ class LossReportOut(BaseModel):
 
 class ReportSubmitResponse(BaseModel):
     id: uuid.UUID
-    confidence_score: float
+    confidence_score: float | None
+    historical: bool = False
+    evidence_checks: EvidenceChecks | None = None
+    manual_check_needed: bool = False
     status: str
     priority: str
     converted_from_draft: bool = False
@@ -83,7 +92,10 @@ class BatchExportClaim(BaseModel):
     incident_type: str
     incident_time: datetime
     status: str
-    confidence_score: float
+    confidence_score: float | None
+    historical: bool = False
+    evidence_checks: EvidenceChecks | None = None
+    manual_check_needed: bool = False
     damage_percentage: float | None = None
     weather_correlation: float | None = None
     rgb_vari: float | None = None

@@ -241,8 +241,8 @@ async def _create_pending_report(db, spec: ReportSpec, image_bytes: bytes) -> st
         description=spec.description,
         location=from_shape(Point(spec.lng, spec.lat), srid=4326),
         status="submitted",
-        priority="medium",
-        confidence_score=0.0,
+        priority="high",
+        evidence_checks={},
     )
     db.add(report)
     await db.flush()
@@ -270,7 +270,7 @@ async def _wait_for_processing(
         )
         resp.raise_for_status()
         reports = {r["id"]: r for r in resp.json()["data"]}
-        done = {rid for rid in pending if rid in reports and reports[rid]["confidence_score"] > 0}
+        done = {rid for rid in pending if rid in reports and reports[rid]["status"] != "submitted"}
         pending -= done
         if pending:
             await asyncio.sleep(4)

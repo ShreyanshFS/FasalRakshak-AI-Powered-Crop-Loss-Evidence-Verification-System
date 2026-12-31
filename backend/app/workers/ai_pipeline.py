@@ -1,8 +1,6 @@
 """Evaluate evidence for human review without predicting crop damage."""
-import httpx
 import logging
-import uuid
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 from geoalchemy2.shape import from_shape
 from minio import Minio
@@ -17,7 +15,8 @@ from app.models.evidence import Evidence
 from app.models.loss_report import LossReport
 from app.models.weather_event import WeatherEvent
 from app.services import cv_service, scoring_service, weather_service
-from app.services.exif_service import check_exif_geotag
+from app.services.report_dates import local_time
+from app.services.exif_service import ExifGeoStatus, check_exif_geotag
 
 log = logging.getLogger(__name__)
 
@@ -43,72 +42,57 @@ async def run_ai_pipeline(
     lon: float,
     drone_object_name: str | None = None,
 ) -> None:
-    """
-    Full async AI pipeline. Called by the Redis Stream consumer
-    after a loss_report_created event is received.
+    """Run independent checks, keeping unavailable signals separate from errors."""
+    errors: list[scoring_service.Check] = []
+    cv_result = None
+    duplicate = None
+    integrity = None
+    vari = None
+    weather_score = None
 
-    drone_object_name: optional MinIO object key for a drone/multispectral
-    capture (Phase 9). None for the large majority of reports that don't
-    include one -- this function's behavior is completely unchanged in
-    that case (ndvi_score stays None and compute_confidence runs its
-    original 4-factor formula, per scoring_service.py).
-    """
-    # -- 1. Fetch image bytes from MinIO ------------------------------------
+    def failed(check: scoring_service.Check):
+        errors.append(check)
+        log.warning("Evidence check %s failed for report %s", check, loss_report.id)
+
     image_bytes = _fetch_image_from_minio(object_name)
+    try:
+        cv_result = await cv_service.analyse_image(image_bytes)
+    except Exception:
+        failed("photo_quality")
 
-    # -- 1b. Fetch drone/multispectral image, if provided, and derive an
-    # NDVI-range reading (Phase 9). Per the NDVI approach decision
-    # (dev_plan.md E.2b), no confirmed multispectral/NIR hardware exists
-    # yet, so this uses compute_rgb_vari() -- an RGB-only proxy vegetation
-    # index -- rather than true NIR-based NDVI. ndvi_is_proxy=True is
-    # threaded through so ScoreBreakdown (and anything built on it later)
-    # can label this honestly as an approximation.
-    ndvi_score: float | None = None
-    ndvi_is_proxy = False
-    if drone_object_name is not None:
-        drone_image_bytes = _fetch_image_from_minio(drone_object_name)
+    if cv_result is not None:
         try:
-            ndvi_score = scoring_service.compute_rgb_vari(drone_image_bytes)
-            ndvi_is_proxy = True
-            log.info(
-                "Drone image processed for report %s (object=%s): "
-                "RGB proxy VARI=%.4f (ndvi_is_proxy=True).",
-                loss_report.id, drone_object_name, ndvi_score,
+            # Isolate SQL errors so a failed similarity query does not abort the report.
+            async with db.begin_nested():
+                duplicate = await cv_service.find_duplicate(db, cv_result.hash_embedding)
+            integrity = "duplicate" if duplicate is not None else "no_duplicate_detected"
+        except Exception:
+            failed("integrity")
+
+    if drone_object_name:
+        try:
+            vari = round(scoring_service.compute_rgb_vari(
+                _fetch_image_from_minio(drone_object_name)
+            ), 4)
+        except Exception:
+            failed("vegetation")
+
+    # Upload-time GPS flags are already recorded. Preserve submitted coordinates
+    # if the photo could not be read.
+    evidence_lat, evidence_lng = lat, lon
+    if cv_result is not None:
+        try:
+            exif_result = check_exif_geotag(
+                image_bytes=image_bytes, farm_lat=lat, farm_lng=lon,
+                tolerance_km=settings.exif_geotag_tolerance_km,
             )
-        except (ValueError, OSError):
-            # Malformed/undecodable drone image shouldn't fail the whole
-            # pipeline -- fall back to no-NDVI scoring, same as if no
-            # drone image had been submitted at all.
-            log.warning(
-                "Failed to compute VARI for drone image on report %s "
-                "(object=%s) -- proceeding without NDVI component.",
-                loss_report.id, drone_object_name,
-            )
-            ndvi_score = None
-            ndvi_is_proxy = False
-
-    # -- 2. CV analysis -------------------------------------------------------
-    cv_result = await cv_service.analyse_image(image_bytes)
-
-    # -- 3. Duplicate check via pgvector ---------------------------------------
-    duplicate = await cv_service.find_duplicate(db, cv_result.hash_embedding)
-    is_duplicate = duplicate is not None
-
-    # -- 4. Persist Evidence record ----------------------------------------------
-    # Phase H: re-run EXIF GPS extraction on the already-fetched image bytes so
-    # the Evidence row stores the *camera* GPS coordinates (lat/lon from EXIF),
-    # not just the farmer-entered form values. When GPS is absent or invalid the
-    # Evidence columns stay as the farmer-reported lat/lon from the submit form
-    # (same as before Phase H). AnomalyFlag rows for the geotag check were
-    # already written synchronously in reports.py at upload time.
-    exif_result = check_exif_geotag(
-        image_bytes=image_bytes,
-        farm_lat=lat,
-        farm_lng=lon,
-        tolerance_km=settings.exif_geotag_tolerance_km,
-    )
-    evidence_lat = exif_result.exif_lat if exif_result.exif_lat is not None else lat
-    evidence_lng = exif_result.exif_lng if exif_result.exif_lng is not None else lon
+        except Exception:
+            failed("location")
+        else:
+            if exif_result.status == ExifGeoStatus.PARSE_ERR:
+                errors.append("location")
+            if exif_result.exif_lat is not None and exif_result.exif_lng is not None:
+                evidence_lat, evidence_lng = exif_result.exif_lat, exif_result.exif_lng
 
     presigned_url = f"http://{settings.minio_endpoint}/{settings.minio_bucket_name}/{object_name}"
     evidence = Evidence(
@@ -118,58 +102,47 @@ async def run_ai_pipeline(
         latitude=evidence_lat,
         longitude=evidence_lng,
         captured_at=datetime.now(UTC),
-        quality_score=cv_result.quality_score,
-        perceptual_hash=cv_result.perceptual_hash,
-        hash_embedding=cv_result.hash_embedding,
+        quality_score=cv_result.quality_score if cv_result else None,
+        perceptual_hash=cv_result.perceptual_hash if cv_result else None,
+        hash_embedding=cv_result.hash_embedding if cv_result else None,
     )
     db.add(evidence)
 
-    # -- 6. Fetch weather data ---------------------------------------------------
-    incident_date = loss_report.incident_time.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
-    try:
-        weather = await weather_service.fetch_weather_correlation(
-            lat=lat,
-            lon=lon,
-            incident_date=incident_date,
-            incident_type=loss_report.incident_type,
-        )
+    # A regional draft trigger is not a claim-specific weather observation.
+    if loss_report.incident_type != "Pest Outbreak":
+        incident_date = local_time(loss_report.incident_time).date()
+        try:
+            weather = await weather_service.fetch_weather_correlation(
+                lat=lat, lon=lon, incident_date=incident_date,
+                incident_type=loss_report.incident_type,
+            )
+        except Exception:
+            failed("weather")
+        else:
+            if weather is not None:
+                weather_score = weather.anomaly_score
+                db.add(WeatherEvent(
+                    loss_report_id=loss_report.id,
+                    location=from_shape(Point(lon, lat), srid=4326),
+                    rainfall_mm=weather.rainfall_mm,
+                    max_temperature=weather.max_temperature,
+                    wind_speed_kmh=weather.wind_speed_kmh,
+                    event_type=weather.event_type,
+                    anomaly_score=weather_score,
+                    source=weather.source,
+                    timestamp=weather.timestamp,
+                    processed=True,
+                ))
 
-        # -- 7. Persist WeatherEvent record --------------------------------------------
-        weather_event = WeatherEvent(
-            loss_report_id=loss_report.id,
-            # BUGFIX: location was never set here (pre-existing, not related to
-            # Phase 9 drone wiring) -- weather_events.location is NOT NULL in the
-            # schema, so every single claim submission was silently failing at
-            # db.commit() below, rolling back Evidence/AIAssessment/verdict too.
-            location=from_shape(Point(lon, lat), srid=4326),
-            rainfall_mm=weather.rainfall_mm,
-            max_temperature=weather.max_temperature,
-            wind_speed_kmh=weather.wind_speed_kmh,
-            event_type=weather.event_type,
-            anomaly_score=weather.anomaly_score,
-            source=weather.source,
-            timestamp=weather.timestamp,
-            processed=True,
-        )
-        db.add(weather_event)
-
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as exc:
-        log.warning("Weather unavailable for report %s (%s)", loss_report.id, type(exc).__name__)
-        weather = None
-
-    # -- 8. Composite confidence score ---------------------------------------------
-    score = scoring_service.compute_confidence(
-        quality_score=cv_result.quality_score,
-        weather_anomaly_score=weather.anomaly_score if weather else None,
-        has_duplicate_flag=is_duplicate,
-        ndvi_score=ndvi_score,
-        ndvi_is_proxy=ndvi_is_proxy,
+    checks = scoring_service.EvidenceChecks(
+        photo_quality=cv_result.quality_score if cv_result else None,
+        integrity=integrity, weather=weather_score, vegetation=vari, errors=errors,
     )
 
-    # -- 9. Collect anomaly flags -----------------------------------------------
+    # Keep adverse findings separate from unavailable checks.
     flags: list[AnomalyFlag] = []
 
-    if cv_result.blur_score < settings.blur_threshold:
+    if cv_result and cv_result.blur_score < settings.blur_threshold:
         flags.append(AnomalyFlag(
             loss_report_id=loss_report.id,
             flag_type="blur_warning",
@@ -181,7 +154,7 @@ async def run_ai_pipeline(
             score=cv_result.blur_score,
         ))
 
-    if is_duplicate and duplicate is not None:
+    if integrity == "duplicate":
         flags.append(AnomalyFlag(
             loss_report_id=loss_report.id,
             flag_type="image_duplicate",
@@ -202,19 +175,22 @@ async def run_ai_pipeline(
             AnomalyFlag.loss_report_id == loss_report.id, AnomalyFlag.severity == "critical"
         ).limit(1)
     ))
-    loss_report.confidence_score = score.composite_score
+    # Do not replace historical scores or priorities on legacy deliveries.
+    if loss_report.confidence_score is None or loss_report.evidence_checks is not None:
+        loss_report.evidence_checks = checks.model_dump()
+        if loss_report.confidence_score is None:
+            loss_report.priority = checks.priority(has_critical)
     if drone_object_name:
         loss_report.drone_image_url = drone_object_name
-        loss_report.rgb_vari = round(ndvi_score, 4) if ndvi_score is not None else None
-    loss_report.priority = scoring_service.derive_priority(score.composite_score, has_critical)
+        loss_report.rgb_vari = vari
 
     await db.refresh(loss_report, attribute_names=["status"], with_for_update=True)
     if loss_report.status != "submitted":
-        await db.commit()
+        await db.flush()
         return
     verdict = "under_review"
     loss_report.status = verdict
-    reason = "Evidence checks completed. An official must review the claim."
+    reason = "Evidence processing finished. An official must review the claim."
 
     # Write audit entry to case history
     case_entry = CaseHistory(
@@ -226,4 +202,4 @@ async def run_ai_pipeline(
     )
     db.add(case_entry)
 
-    await db.commit()
+    await db.flush()
