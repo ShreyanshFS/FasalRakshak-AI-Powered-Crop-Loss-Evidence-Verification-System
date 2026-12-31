@@ -9,9 +9,9 @@ Requires: docker compose up -d (Postgres, Redis, MinIO) and network for Open-Met
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 import uuid
-from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
@@ -31,8 +31,19 @@ TEST_INCIDENT_TIME = "2025-07-15T10:30:00+00:00"
 
 
 async def _register(client: AsyncClient, *, name: str, phone: str, role: str, password: str) -> str:
+    path = "/api/auth/register"
+    headers = {}
+    if role == "official":
+        from app.db.session import AsyncSessionLocal
+        from app.services.auth_service import create_access_token, create_user
+
+        async with AsyncSessionLocal() as db:
+            admin = await create_user(db, "Test admin", uuid.uuid4().hex[:16],
+                                      secrets.token_hex(16), "admin", "en")
+        headers = _auth(create_access_token(admin.id, admin.role, admin.name))
+        path = "/api/auth/admin/users"
     resp = await client.post(
-        "/api/auth/register",
+        path, headers=headers,
         json={"name": name, "phone": phone, "password": password, "role": role, "language": "en"},
     )
     assert resp.status_code == 201, resp.text
@@ -70,7 +81,7 @@ async def _wait_for_ai_processing(
 
     pytest.fail(
         f"AI pipeline did not complete within {timeout_sec}s. "
-        f"Last report state: {last_status}"
+        f"Last status: {last_status.get('status') if last_status else None}"
     )
 
 
@@ -98,14 +109,14 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
         name="E2E Test Farmer",
         phone=f"ef{suffix}",  # max 20 chars (VARCHAR limit on users.phone)
         role="farmer",
-        password="testpass123",
+        password=secrets.token_hex(16),
     )
     official_token = await _register(
         client,
         name="E2E Test Official",
         phone=f"eo{suffix}",
         role="official",
-        password="testpass123",
+        password=secrets.token_hex(16),
     )
 
     # ── 1. Farmer submits loss report ────────────────────────────────────────
@@ -153,8 +164,8 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
         "Flood is a CV-covered incident type; mismatch flag would indicate a regression"
     )
 
-    # Status should reflect AI auto-verdict (under_review, auto_approved, or auto_rejected)
-    assert report["status"] in {"under_review", "auto_approved", "auto_rejected", "submitted"}
+    assert report["status"] == "under_review"
+    assert report["confidence_score_label"] == "experimental: damage model untrained"
 
     # ── 4. Official verifies the claim ───────────────────────────────────────
     verify_resp = await client.patch(
@@ -206,10 +217,10 @@ async def test_official_can_reject_report(client: AsyncClient):
     suffix = uuid.uuid4().hex[:8]
 
     farmer_token = await _register(
-        client, name="Reject Farmer", phone=f"rf{suffix}", role="farmer", password="testpass123"
+        client, name="Reject Farmer", phone=f"rf{suffix}", role="farmer", password=secrets.token_hex(16)
     )
     official_token = await _register(
-        client, name="Reject Official", phone=f"ro{suffix}", role="official", password="testpass123"
+        client, name="Reject Official", phone=f"ro{suffix}", role="official", password=secrets.token_hex(16)
     )
 
     submit_resp = await client.post(
@@ -223,7 +234,7 @@ async def test_official_can_reject_report(client: AsyncClient):
             "state": "Punjab",
             "lat": "31.6340",
             "lng": "74.8723",
-            "incident_time": datetime.now(UTC).isoformat(),
+            "incident_time": TEST_INCIDENT_TIME,
             "description": "E2E reject path test",
         },
         files={"file": ("reject_test.jpg", image_bytes, "image/jpeg")},
@@ -231,7 +242,8 @@ async def test_official_can_reject_report(client: AsyncClient):
     assert submit_resp.status_code == 201
     report_id = submit_resp.json()["data"]["id"]
 
-    await _wait_for_ai_processing(client, official_token, report_id, timeout_sec=180.0)
+    report = await _wait_for_ai_processing(client, official_token, report_id, timeout_sec=180.0)
+    assert report["status"] == "under_review"
 
     reject_resp = await client.patch(
         f"/api/reports/{report_id}/status",

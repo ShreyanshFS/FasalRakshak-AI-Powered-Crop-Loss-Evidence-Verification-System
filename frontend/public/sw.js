@@ -17,9 +17,10 @@
  *     rather than re-implemented in both the SW and the app context.
  */
 
-const CACHE_NAME = "fasalrakshak-shell-v1";
+const CACHE_NAME = "fasalrakshak-shell-v2";
 const APP_SHELL = [
   "/",
+  "/farmer",
   "/farmer/claims",
   "/manifest.json",
   // Add hashed build assets here if you're not using next-pwa/Workbox to
@@ -40,44 +41,38 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys.filter((key) => key.startsWith("fasalrakshak-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key))
       )
     )
   );
   self.clients.claim();
 });
 
-// Cache-first for the app shell, network-first (with cache fallback) for
-// everything else — API calls should always try the network first since
-// claim data needs to be fresh, but should still degrade gracefully if the
-// device is offline and this exact GET was cached before.
+// Never cache APIs, evidence, signed URLs or authenticated responses.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return; // never intercept POST/PATCH — offline writes go through IndexedDB, not SW caching
-
-  if (APP_SHELL.includes(new URL(request.url).pathname)) {
-    event.respondWith(
-      caches.match(request).then((cached) => cached || fetch(request))
-    );
-    return;
-  }
-
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        return response;
-      })
-      .catch(() => caches.match(request))
-  );
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin ||
+      url.search || request.headers.has("Authorization") || request.headers.has("RSC")) return;
+  const shell = APP_SHELL.includes(url.pathname);
+  if (!shell && !url.pathname.startsWith("/_next/static/")) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const key = shell ? url.pathname : request;
+    try {
+      const response = await fetch(request);
+      if (response.ok && !response.redirected && !/private|no-store/i.test(response.headers.get("Cache-Control") || "")) {
+        await cache.put(key, response.clone());
+      }
+      return response;
+    } catch (error) {
+      const cached = await cache.match(key);
+      if (cached) return cached;
+      throw error;
+    }
+  })());
 });
 
-// Background Sync — fires when the browser detects connectivity is back,
-// even if no app tab is open. We can't run IndexedDB Blob logic here without
-// duplicating syncEngine.ts, so instead we wake up any open tab to do the
-// real work, and fall back to a broadcast that a newly-opened tab can also
-// pick up on load (see registerSW.ts's message listener).
 self.addEventListener("sync", (event) => {
   if (event.tag === "sync-pending-claims") {
     event.waitUntil(notifyClientsToSync());

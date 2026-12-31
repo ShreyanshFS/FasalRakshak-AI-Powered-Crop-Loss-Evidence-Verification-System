@@ -1,15 +1,14 @@
-version: "3.9"
-
 services:
   postgres:
-    image: postgis/postgis:16-3.4
-    container_name: fasalrakshak_postgres
+    build:
+      context: ./docker
+      dockerfile: postgres.Dockerfile
     environment:
       POSTGRES_USER: fasalrakshak
-      POSTGRES_PASSWORD: fasalrakshak_secret
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?required}"
       POSTGRES_DB: fasalrakshak
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${PORT_5432:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,32 +19,32 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: fasalrakshak_redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${PORT_6379:-6379}:6379"
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?required}"
+    command: ["sh", "-ec", 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
       interval: 10s
       timeout: 5s
       retries: 5
 
   minio:
     image: minio/minio:latest
-    container_name: fasalrakshak_minio
     environment:
-      MINIO_ROOT_USER: fasalrakshak_minio
-      MINIO_ROOT_PASSWORD: fasalrakshak_minio_secret
+      MINIO_ROOT_USER: "${MINIO_ACCESS_KEY:?required}"
+      MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:?required}"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:${PORT_9000:-9000}:9000"
+      - "127.0.0.1:${PORT_9001:-9001}:9001"
     volumes:
       - minio_data:/data
     command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -1,7 +1,9 @@
+import { farmerId } from "./session";
 import { openDB, DBSchema } from "idb";
 
 export interface OfflineReport {
   id: string;
+  owner: string;
   // Phase 6.4 — when set, this offline submission is confirming an existing
   // weather-triggered draft (status=pending_farmer_confirmation) rather than
   // creating a new report. Passed straight through to the backend on sync.
@@ -42,15 +44,19 @@ export async function initDB() {
 
 export async function saveOfflineReport(report: OfflineReport) {
   const db = await initDB();
-  await db.put(STORE_NAME, report);
+  if (!report.owner || report.owner !== farmerId()) throw new Error("Farmer session changed");
+  await db.add(STORE_NAME, report);
 }
 
 export async function getOfflineReports() {
   const db = await initDB();
-  return db.getAll(STORE_NAME);
+  const owner = farmerId();
+  if (!owner) return [];
+  return (await db.getAll(STORE_NAME)).filter(report => report.owner === owner);
 }
 
 export async function removeOfflineReport(id: string) {
   const db = await initDB();
-  await db.delete(STORE_NAME, id);
+  const report = await db.get(STORE_NAME, id);
+  if (report?.owner && report.owner === farmerId()) await db.delete(STORE_NAME, id);
 }

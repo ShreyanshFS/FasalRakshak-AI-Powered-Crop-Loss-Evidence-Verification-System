@@ -68,12 +68,12 @@ export function SyncStatusPanel() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    const timer = setTimeout(refresh, 0);
     // Poll every few seconds while this panel is mounted — simplest way to
     // reflect syncEngine's background progress without adding a pub/sub
     // layer for what's a low-frequency, low-stakes UI update.
     const interval = setInterval(refresh, 3000);
-    return () => clearInterval(interval);
+    return () => { clearTimeout(timer); clearInterval(interval); };
   }, [refresh]);
 
   if (claims.length === 0) {

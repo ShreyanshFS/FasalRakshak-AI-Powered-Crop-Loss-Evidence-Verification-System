@@ -12,6 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from app.services.scoring_service import SCORE_LABEL
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -84,6 +85,7 @@ def generate_certificate_pdf(
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
     story.append(header_table)
+    story.append(Paragraph(SCORE_LABEL, styles["Normal"]))
 
     story.append(Paragraph("Farmer Details", section_style))
     farmer_table = Table(
@@ -128,6 +130,7 @@ def generate_certificate_pdf(
                 ["Damage Estimate:", f"{float(latest_ai.damage_percentage):.1f}%"],
                 ["Model Confidence:", f"{float(latest_ai.confidence):.1f}%"],
                 ["Model Version:", latest_ai.model_version],
+                ["", SCORE_LABEL],
             ],
             colWidths=[40 * mm, 130 * mm],
         )

@@ -20,6 +20,8 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
+from geoalchemy2.shape import from_shape
+from shapely.geometry import Point
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -123,6 +125,8 @@ async def run_ai_pipeline(
 
     # ── 7. Persist WeatherEvent record ───────────────────────────────────────
     weather_event = WeatherEvent(
+        location=from_shape(Point(lon, lat), srid=4326),
+        processed=True,  # Claim observation, not a new regional weather alert.
         loss_report_id=loss_report.id,
         rainfall_mm=weather.rainfall_mm,
         max_temperature=weather.max_temperature,
@@ -187,55 +191,30 @@ async def run_ai_pipeline(
         ))
         log.warning(
             "CV model mismatch: incident_type='%s' has no trained class. "
-            "CV predicted '%s' (confidence=%.2f) — unreliable for this type.",
+            "CV predicted '%s' (confidence=%.2f) — experimental: damage model untrained.",
             loss_report.incident_type, cv_result.damage_type, cv_result.vision_confidence,
         )
 
     for flag in flags:
         db.add(flag)
 
-    # ── 10. AI Auto-Judgment ─────────────────────────────────────────────────
+    # ── 10. Official review ─────────────────────────────────────────────────
     has_critical = any(f.severity == "critical" for f in flags)
     loss_report.confidence_score = score.composite_score
     loss_report.priority = scoring_service.derive_priority(score.composite_score, has_critical)
 
-    verdict = scoring_service.auto_verdict(score.composite_score, has_critical)
-    loss_report.status = verdict
-
-    log.info(
-        "AI auto-verdict for report %s: status=%s  score=%.1f  critical_flags=%s",
-        loss_report.id, verdict, score.composite_score, has_critical,
+    loss_report.status = "under_review"
+    reason = (
+        f"Confidence score {score.composite_score:.2f}/100 "
+        f"({scoring_service.SCORE_LABEL}). An official must review the claim."
     )
-
-    # Build a human-readable reason for the audit trail
-    if verdict == "auto_approved":
-        reason = (
-            f"AI auto-approved. Composite confidence score {score.composite_score:.1f}/100 "
-            f"exceeds approval threshold (75). No critical fraud flags detected."
-        )
-    elif verdict == "auto_rejected":
-        if has_critical:
-            reason = (
-                "AI auto-rejected due to critical anomaly flag (possible duplicate/fraudulent image). "
-                f"Composite score: {score.composite_score:.1f}/100."
-            )
-        else:
-            reason = (
-                f"AI auto-rejected. Composite confidence score {score.composite_score:.1f}/100 "
-                "is below the minimum acceptance threshold (45)."
-            )
-    else:  # under_review
-        reason = (
-            f"AI confidence score {score.composite_score:.1f}/100 falls in the uncertain range "
-            "(45–74). Escalated to official for manual review."
-        )
 
     # Write audit entry to case history
     case_entry = CaseHistory(
         loss_report_id=loss_report.id,
         changed_by=None,          # system action — no human user
         old_status="submitted",
-        new_status=verdict,
+        new_status=loss_report.status,
         remarks=reason,
     )
     db.add(case_entry)
