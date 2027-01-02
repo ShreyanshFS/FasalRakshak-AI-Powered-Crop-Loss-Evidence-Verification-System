@@ -1,3 +1,5 @@
+> **Outdated.** This audit describes the project before version 1.3.0. See [CHANGELOG.md](CHANGELOG.md) for what has changed since.
+
 # 1. EXECUTIVE STATUS
 
 Overall development status: 

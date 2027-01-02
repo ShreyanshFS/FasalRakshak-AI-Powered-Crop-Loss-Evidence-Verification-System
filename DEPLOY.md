@@ -1,6 +1,6 @@
 # Single-server deployment
 
-Use a fresh VM and an empty production project. No demo accounts or claims are seeded. The API starts one worker with main's existing Redis consumer and weather monitor. Leave it at one replica. Confidence is experimental because the damage model is untrained. An official reviews processed claims.
+Use a fresh VM and an empty production project. No demo accounts or claims are seeded. The API starts one worker with main's existing Redis consumer and weather monitor. Leave it at one replica. The damage model is off until you train it, so scores cover photo quality, weather and duplicate photos. An official reviews processed claims.
 
 ## Prepare the VM
 

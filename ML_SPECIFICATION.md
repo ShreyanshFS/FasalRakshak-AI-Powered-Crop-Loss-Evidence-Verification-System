@@ -21,6 +21,8 @@
 ## 3. Composite Confidence Scoring Formula
 $$\text{Confidence Score} = 0.25 \times Q + 0.35 \times V + 0.25 \times W + 0.15 \times A$$
 
+While no trained damage model is configured (`CV_WEIGHTS_PATH` is empty) there is no $V$, and the other three are scaled up to 100%: $(0.25Q + 0.25W + 0.15A) / 0.65$.
+
 Where:
 * $Q$: Quality Score (0–100) based on image blur and exposure.
 * $V$: Computer Vision Damage Classification Confidence (0–100).
