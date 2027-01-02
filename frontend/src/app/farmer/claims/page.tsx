@@ -2,17 +2,19 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiService, LossReportOut } from "@/lib/api";
+import { apiService, hasCertificate, LossReportOut } from "@/lib/api";
 import { ArrowLeft, Clock, CheckCircle2, XCircle, AlertCircle, Cpu, Calendar, CloudRain, ChevronRight } from "lucide-react";
 import { SignOut } from "@/components/AccountGate";
 import Link from "next/link";
 import { SyncStatusPanel } from "@/components/SyncStatusPanel";
+import { CertificateButton } from "@/components/CertificateButton";
 
 export default function FarmerClaimsPage() {
   const { data: claims, isLoading, isError, error } = useQuery({
     queryKey: ["farmer-claims"],
     queryFn: () => apiService.getMyReports(),
     retry: false,
+    refetchInterval: q => q.state.data?.some(r => r.status === "submitted") ? 5000 : 60_000,
   });
 
   return (
@@ -109,6 +111,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
   const getStatusDetails = (status: string) => {
     switch (status) {
       case "verified":
+      case "auto_approved":
         return { icon: CheckCircle2, color: "text-emerald-500", text: "Approved", bg: "bg-emerald-500/10" };
       case "rejected":
         return { icon: XCircle, color: "text-red-500", text: "Rejected", bg: "bg-red-500/10" };
@@ -119,6 +122,7 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
     }
   };
 
+  const decided = !["submitted", "under_review"].includes(claim.status);
   const StatusIcon = getStatusDetails(claim.status).icon;
   const statusColor = getStatusDetails(claim.status).color;
   const statusBg = getStatusDetails(claim.status).bg;
@@ -163,34 +167,36 @@ function ClaimCard({ claim }: { claim: LossReportOut }) {
                 <Cpu size={12} className={claim.ai_assessment ? 'text-primary' : 'text-zinc-600'} />
               </div>
               <div>
-                <p className={`text-sm font-medium ${claim.ai_assessment ? 'text-white' : 'text-zinc-500'}`}>AI Analysis</p>
+                <p className={`text-sm font-medium ${claim.ai_assessment ? 'text-white' : 'text-zinc-500'}`}>Automatic Checks</p>
                 {claim.ai_assessment ? (
                   <div className="mt-2 space-y-1">
-                    <p className="text-xs text-emerald-400">Analysis Complete</p>
+                    <p className="text-xs text-emerald-400">Complete</p>
                     <p className="text-xs text-zinc-400">Confidence Score: <span className="text-white">{claim.confidence_score}%</span> <span className="text-amber-300">{claim.confidence_score_label}</span></p>
-                    <p className="text-xs text-zinc-400">Damage Detected: <span className="text-white">{claim.ai_assessment.damage_percentage}%</span></p>
+                    {claim.ai_assessment.damage_percentage !== null && (
+                      <p className="text-xs text-zinc-400">Damage Detected: <span className="text-white">{claim.ai_assessment.damage_percentage}%</span></p>
+                    )}
                   </div>
                 ) : (
-                  <p className="text-xs text-zinc-600 mt-0.5">Pending system analysis...</p>
+                  <p className="text-xs text-zinc-600 mt-0.5">{claim.status === "submitted" ? "Pending system analysis..." : "Not available. An official is checking this claim by hand."}</p>
                 )}
               </div>
             </div>
 
             {/* Step 3: Official Decision */}
             <div className="relative">
-              <div className={`absolute -left-6 top-1 w-6 h-6 rounded-full border-2 flex items-center justify-center bg-card ${claim.status !== 'under_review' ? 'border-primary' : 'border-zinc-700'}`}>
-                {claim.status !== 'under_review' ? (
+              <div className={`absolute -left-6 top-1 w-6 h-6 rounded-full border-2 flex items-center justify-center bg-card ${decided ? 'border-primary' : 'border-zinc-700'}`}>
+                {decided ? (
                   <StatusIcon size={12} className={statusColor} />
                 ) : (
                   <Clock size={12} className="text-zinc-600" />
                 )}
               </div>
               <div>
-                <p className={`text-sm font-medium ${claim.status !== 'under_review' ? 'text-white' : 'text-zinc-500'}`}>Official Verification</p>
-                {claim.status !== 'under_review' ? (
+                <p className={`text-sm font-medium ${decided ? 'text-white' : 'text-zinc-500'}`}>Official Verification</p>
+                {decided ? (
                   <>
                     <p className={`text-xs mt-1 ${statusColor}`}>{getStatusDetails(claim.status).text}</p>
-                    {/* Add remarks if they exist, but we assume they might not for this demo unless specified */}
+                    {hasCertificate(claim.status) && <CertificateButton reportId={claim.id} />}
                   </>
                 ) : (
                   <p className="text-xs text-zinc-600 mt-0.5">Awaiting official review</p>

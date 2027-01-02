@@ -56,6 +56,9 @@ export async function registerOfflineSupport(): Promise<void> {
     void syncPendingClaims();
   });
 
+  // The 'online' event does not fire when only the server was unreachable.
+  window.setInterval(() => void syncPendingClaims(), 60_000);
+
   // Also attempt a sync on initial load in case claims were queued during a
   // previous offline session and the device is already back online.
   if (navigator.onLine) {

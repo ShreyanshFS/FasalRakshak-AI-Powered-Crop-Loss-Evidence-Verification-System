@@ -48,7 +48,7 @@ export default function AccountForm({ register = false }: { register?: boolean }
         <label>Password<input className={input} type="password" name="password" required
           autoComplete={register ? "new-password" : "current-password"} /></label>
         {error && <p role="alert" className="text-red-400">{error}</p>}
-        <button disabled={busy} className="rounded-lg bg-primary font-semibold text-primary-foreground p-3">{busy ? "Please wait?" : title}</button>
+        <button disabled={busy} className="rounded-lg bg-primary font-semibold text-primary-foreground p-3">{busy ? "Please wait…" : title}</button>
         <a className="text-primary text-sm" href={register ? "/login" : "/register"}>
           {register ? "Already registered? Sign in" : "New farmer? Create an account"}
         </a>

@@ -15,9 +15,10 @@ export interface AnomalyFlagOut {
 }
 
 export interface AIAssessmentOut {
-  crop_detected: string;
-  damage_type: string;
-  damage_percentage: number;
+  // null while the server has no trained damage model
+  crop_detected: string | null;
+  damage_type: string | null;
+  damage_percentage: number | null;
   quality_score: number;
   blur_score: number;
   weather_correlation: number;
@@ -34,12 +35,14 @@ export interface LossReportOut {
   crop_type: string;
   incident_type: string;
   incident_time: string;
+  description: string | null;
   status: string;
   priority: string;
   confidence_score: number;
   confidence_score_label: string;
   location: LocationOut;
   evidence_image_url: string | null;
+  anomaly_flags: AnomalyFlagOut[];
   ai_assessment: AIAssessmentOut | null;
 }
 
@@ -63,6 +66,41 @@ export interface GeoCluster {
   avg_confidence_score: number;
   confidence_score_label: string;
   weather: WeatherSummary;
+}
+
+export interface ExportedClaim {
+  claim_id: string;
+  farmer_name: string;
+  farmer_phone: string;
+  village: string;
+  district: string;
+  state: string;
+  crop_type: string;
+  incident_type: string;
+  incident_time: string;
+  status: string;
+  confidence_score: number;
+  confidence_score_label: string;
+  damage_percentage: number | null;
+  weather_correlation: number | null;
+  evidence_reference: string | null;
+  pradhan_contact: { name: string | null; phone: string | null } | null;
+}
+
+export interface ExportBatch {
+  batch_id: string;
+  claim_count: number;
+  claims: ExportedClaim[];
+}
+
+// A certificate exists only for approved claims ("auto_approved" is from older versions).
+export const hasCertificate = (status: string) => ["verified", "auto_approved"].includes(status);
+
+export function saveFile(content: Blob, name: string) {
+  const url = URL.createObjectURL(content);
+  const link = Object.assign(document.createElement("a"), { href: url, download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export interface StandardResponse<T> {
@@ -107,13 +145,23 @@ export const apiService = {
     return res.data.data;
   },
 
-  submitReport: async (data: FormData, owner: string) => {
-    const res = await api.post<StandardResponse<{ id: string; confidence_score: number; confidence_score_label: string }>>(
-      "/reports/submit",
-      data,
-      { headers: { Authorization: `Bearer ${await accessToken(owner)}` } }
-    );
+  downloadCertificate: async (reportId: string) => {
+    const res = await api.get<Blob>(`/reports/${reportId}/certificate`, { responseType: "blob" });
+    saveFile(res.data, `fasalrakshak-certificate-${reportId.slice(0, 8)}.pdf`);
+  },
+
+  // Admin
+  exportBatch: async (state: string, district: string, start: string, end: string) => {
+    const res = await api.post<StandardResponse<ExportBatch>>("/reports/batch-export", {
+      state, district, date_range: { start, end },
+    });
     return res.data.data;
   },
 
+  createOfficial: async (user: { name: string; phone: string; password: string }) => {
+    // This route's path starts with /auth/, which the interceptor leaves without a token.
+    await api.post("/auth/admin/users", { ...user, role: "official", language: "en" }, {
+      headers: { Authorization: `Bearer ${await accessToken()}` },
+    });
+  },
 };
