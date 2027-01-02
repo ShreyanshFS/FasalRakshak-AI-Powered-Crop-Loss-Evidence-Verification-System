@@ -2,8 +2,9 @@
 """
 SIH Demo Data Seed Script — Phase 4.
 
-Creates 9 farms across Punjab, Maharashtra, and Karnataka with ~15 loss reports
-covering all 8 incident types. Reuses 2–3 real images already in MinIO (no new AI images).
+Creates farms across Punjab, Maharashtra, and Karnataka with 14 loss reports
+covering all 8 incident types. Evidence photos are generated patterns unless you
+pass a folder of your own with --photos.
 
 Prerequisites:
   cd backend && docker compose up -d
@@ -12,7 +13,7 @@ Prerequisites:
 Usage:
   cd backend
   python scripts/seed_demo_data.py
-  python scripts/seed_demo_data.py --base-url http://localhost:8000
+  python scripts/seed_demo_data.py --photos path/to/crop_photos
 """
 from __future__ import annotations
 
@@ -21,36 +22,20 @@ import asyncio
 from dotenv import dotenv_values
 import sys
 import time
-import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from geoalchemy2.shape import from_shape
-from shapely.geometry import Point
-from sqlalchemy import select
 
 # Allow imports from backend root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config import settings
 from app.db.session import AsyncSessionLocal
 # Register all ORM mappers before any DB use (mirrors init_db.py)
 from app.models import ai_assessment, anomaly_flag, case_history, crop as _crop  # noqa: F401
 from app.models import evidence, farm as _farm, loss_report, user as _user, weather_event  # noqa: F401
-from app.models.crop import Crop
-from app.models.farm import Farm
-from app.models.loss_report import LossReport
-from app.models.user import User
 from app.services.auth_service import create_user, get_user_by_phone
-from app.services.storage_service import upload_bytes
-from tests.helpers.demo_images import load_demo_images
-
-# ── CV model coverage (MobileNetV3-Small, 9 classes) ─────────────────────────
-# Covered: Flood, Pest Outbreak (partial)
-# NOT covered: Drought, Hail, Fire, Frost, Cyclone, Landslide
-CV_COVERED = {"Flood", "Pest Outbreak"}
+from tests.helpers.photos import make_photo
 
 BASE_URL = "http://localhost:8000"
 DEMO_PASSWORD = dotenv_values(".env").get("DEMO_PASSWORD")
@@ -72,9 +57,7 @@ class ReportSpec:
     incident: str
     incident_time: str
     description: str
-    image_index: int  # 0–2 into demo image list
-    is_duplicate: bool = False  # reuse image 0 bytes intentionally
-    skip_ai: bool = False       # leave as submitted (pending pipeline)
+    is_duplicate: bool = False  # reuse the first report's photo on purpose
     target_status: str | None = None  # official PATCH after AI (verified/rejected)
 
 
@@ -83,60 +66,55 @@ REPORT_SPECS: list[ReportSpec] = [
     # ── Punjab / Ludhiana — Doraha cluster (4 reports) ───────────────────────
     ReportSpec("sih_farmer_p01", "Rajinder Singh", "Doraha", "Ludhiana", "Punjab",
                30.8010, 76.0230, "Wheat", "Flood", WEATHER_FLOOD_DATE,
-               "Wheat fields submerged after overnight rain", 0),
+               "Wheat fields submerged after overnight rain"),
     ReportSpec("sih_farmer_p01", "Rajinder Singh", "Doraha", "Ludhiana", "Punjab",
                30.8050, 76.0280, "Rice", "Flood", WEATHER_FLOOD_DATE,
-               "Paddy inundation along Sutlej canal belt", 1),
+               "Paddy inundation along Sutlej canal belt"),
     ReportSpec("sih_farmer_p01", "Rajinder Singh", "Doraha", "Ludhiana", "Punjab",
                30.8030, 76.0250, "Wheat", "Drought", "2025-05-20T10:00:00+00:00",
-               "Cracked soil, no rain for 3 weeks — CV has no Drought class", 2),
+               "Cracked soil, no rain for 3 weeks"),
     ReportSpec("sih_farmer_p02", "Gurpreet Kaur", "Doraha", "Ludhiana", "Punjab",
                30.8070, 76.0300, "Cotton", "Flood", WEATHER_FLOOD_DATE,
-               "DUPLICATE PHOTO — same image resubmitted (pHash fraud demo)", 0,
+               "DUPLICATE PHOTO — same image resubmitted (pHash fraud demo)",
                is_duplicate=True),
     # ── Punjab / Ludhiana — Khanna cluster (3 reports) ───────────────────────
     ReportSpec("sih_farmer_p02", "Gurpreet Kaur", "Khanna", "Ludhiana", "Punjab",
                30.7040, 76.2210, "Rice", "Pest Outbreak", "2025-08-01T06:00:00+00:00",
-               "Brown spot on rice leaves — CV partially covers Pest", 1),
+               "Brown spot on rice leaves"),
     ReportSpec("sih_farmer_p02", "Gurpreet Kaur", "Khanna", "Ludhiana", "Punjab",
                30.7080, 76.2250, "Wheat", "Hail", "2025-04-10T14:00:00+00:00",
-               "Hail damage to standing wheat — CV has no Hail class", 2),
+               "Hail damage to standing wheat"),
     ReportSpec("sih_farmer_p02", "Gurpreet Kaur", "Khanna", "Ludhiana", "Punjab",
                30.7060, 76.2230, "Cotton", "Fire", "2025-03-05T16:00:00+00:00",
-               "Stubble burn spread to cotton edge — CV has no Fire class", 0,
+               "Stubble burn spread to cotton edge",
                target_status="rejected"),
     # ── Maharashtra / Nashik — Sinnar cluster (3 reports) ────────────────────
     ReportSpec("sih_farmer_m01", "Suresh Patil", "Sinnar", "Nashik", "Maharashtra",
                19.8450, 73.7490, "Rice", "Flood",
                "2025-07-20T09:00:00+00:00",
-               "Monsoon flood in rice paddies near Godavari tributary", 1),
+               "Monsoon flood in rice paddies near Godavari tributary"),
     ReportSpec("sih_farmer_m01", "Suresh Patil", "Sinnar", "Nashik", "Maharashtra",
                19.8480, 73.7520, "Cotton", "Cyclone", "2025-06-15T12:00:00+00:00",
-               "Cyclone wind damage — CV has no Cyclone class", 2),
+               "Cyclone wind damage"),
     ReportSpec("sih_farmer_m01", "Suresh Patil", "Ozar", "Nashik", "Maharashtra",
                20.0950, 73.9280, "Wheat", "Frost", "2025-01-10T05:00:00+00:00",
-               "Unexpected frost on wheat — CV has no Frost class", 0,
+               "Unexpected frost on wheat",
                target_status="verified"),
     # ── Karnataka / Belgaum — Khanapur + Bailhongal clusters (4 reports) ─────
     ReportSpec("sih_farmer_k01", "Laxmi Gowda", "Khanapur", "Belgaum", "Karnataka",
                15.5120, 74.5080, "Cotton", "Pest Outbreak", "2025-07-25T07:00:00+00:00",
-               "Boll rot symptoms on cotton — CV partially covers Pest", 1,
+               "Boll rot symptoms on cotton",
                target_status="verified"),
     ReportSpec("sih_farmer_k01", "Laxmi Gowda", "Khanapur", "Belgaum", "Karnataka",
                15.5150, 74.5110, "Wheat", "Landslide", "2025-08-05T11:00:00+00:00",
-               "Soil slide after heavy rain — CV has no Landslide class", 2),
+               "Soil slide after heavy rain"),
     ReportSpec("sih_farmer_k02", "Basavaraj Naik", "Bailhongal", "Belgaum", "Karnataka",
                15.8130, 74.8580, "Rice", "Drought", "2025-04-25T10:00:00+00:00",
-               "Water stress in rabi rice — CV has no Drought class", 0),
+               "Water stress in rabi rice"),
     ReportSpec("sih_farmer_k02", "Basavaraj Naik", "Bailhongal", "Belgaum", "Karnataka",
                15.8160, 74.8610, "Cotton", "Hail", "2025-03-18T15:00:00+00:00",
-               "Hail scarring on cotton bolls — CV has no Hail class", 1,
+               "Hail scarring on cotton bolls",
                target_status="rejected"),
-    # ── Pending AI (submitted, no pipeline trigger) ──────────────────────────
-    ReportSpec("sih_farmer_k02", "Basavaraj Naik", "Athani", "Belgaum", "Karnataka",
-               16.7260, 74.9560, "Wheat", "Flood", datetime.now(UTC).isoformat(),
-               "Fresh submission — AI processing pending (submitted status demo)", 2,
-               skip_ai=True),
 ]
 
 
@@ -199,61 +177,6 @@ async def _submit_via_api(
     return resp.json()["data"]["id"]
 
 
-async def _create_pending_report(db, spec: ReportSpec, image_bytes: bytes) -> str:
-    """Insert a submitted report without triggering the AI pipeline."""
-    result = await db.execute(select(User).where(User.phone == spec.farmer_phone))
-    farmer = result.scalar_one()
-    farm_result = await db.execute(
-        select(Farm).where(
-            Farm.farmer_id == farmer.id,
-            Farm.village == spec.village,
-            Farm.district == spec.district,
-        )
-    )
-    farm = farm_result.scalar_one_or_none()
-    if farm is None:
-        farm = Farm(
-            farmer_id=farmer.id,
-            farm_name=f"{spec.village} Farm",
-            area_acres=2.5,
-            village=spec.village,
-            district=spec.district,
-            state=spec.state,
-            location=from_shape(Point(spec.lng, spec.lat), srid=4326),
-        )
-        db.add(farm)
-        await db.flush()
-
-    crop_result = await db.execute(
-        select(Crop).where(Crop.farm_id == farm.id, Crop.crop_type == spec.crop)
-    )
-    crop = crop_result.scalar_one_or_none()
-    if crop is None:
-        crop = Crop(farm_id=farm.id, crop_type=spec.crop)
-        db.add(crop)
-        await db.flush()
-
-    report = LossReport(
-        farmer_id=farmer.id,
-        farm_id=farm.id,
-        crop_id=crop.id,
-        incident_type=spec.incident,
-        incident_time=datetime.fromisoformat(spec.incident_time),
-        description=spec.description,
-        location=from_shape(Point(spec.lng, spec.lat), srid=4326),
-        status="submitted",
-        priority="medium",
-        confidence_score=0.0,
-    )
-    db.add(report)
-    await db.flush()
-
-    object_name = f"evidence/{report.id}/{uuid.uuid4().hex}.jpg"
-    upload_bytes(object_name, image_bytes, content_type="image/jpeg")
-    await db.commit()
-    return str(report.id)
-
-
 async def _wait_for_processing(
     client: httpx.AsyncClient,
     official_token: str,
@@ -303,41 +226,33 @@ def _print_summary(processed: list[tuple[ReportSpec, str]]) -> None:
     print("\n" + "=" * 72)
     print("SIH DEMO SEED SUMMARY")
     print("=" * 72)
-    print(f"{'Location':<28} {'Crop':<8} {'Incident':<14} {'CV?':<5} {'Report ID'}")
+    print(f"{'Location':<28} {'Crop':<8} {'Incident':<14} {'Report ID'}")
     print("-" * 72)
     for spec, rid in processed:
         loc = f"{spec.village}, {spec.district}"
-        cv = "Yes" if spec.incident in CV_COVERED else "No*"
-        flag = " DUP" if spec.is_duplicate else (" PND" if spec.skip_ai else "")
-        print(f"{loc:<28} {spec.crop:<8} {spec.incident:<14} {cv:<5} {rid[:8]}...{flag}")
+        flag = " DUP" if spec.is_duplicate else ""
+        print(f"{loc:<28} {spec.crop:<8} {spec.incident:<14} {rid[:8]}...{flag}")
     print("-" * 72)
-    print("* Incidents marked No rely on weather/quality scores; CV prediction is")
-    print("  nearest-pixel match only — officials see cv_mismatch_warning flag.")
     print("  Official : sih_official_demo")
     print("  Farmers  : sih_farmer_p01, sih_farmer_p02, sih_farmer_m01, sih_farmer_k01, sih_farmer_k02")
     print("\nGIS clusters: Doraha + Khanna (Punjab), Sinnar + Ozar (Maharashtra),")
-    print("              Khanapur + Bailhongal + Athani (Karnataka)")
+    print("              Khanapur + Bailhongal (Karnataka)")
 
 
-async def main(base_url: str) -> None:
+async def main(base_url: str, photos: Path | None) -> None:
     if not DEMO_PASSWORD:
         raise SystemExit("Set DEMO_PASSWORD in backend/.env before running the demo script.")
-    images = load_demo_images(
-        endpoint=settings.minio_endpoint,
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        bucket=settings.minio_bucket_name,
-        max_count=3,
+    found = sorted(
+        path for path in (photos.iterdir() if photos else [])
+        if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
     )
-    if not images:
-        print("ERROR: No usable images in MinIO. Run manual testing first.")
-        sys.exit(1)
-    print(f"Loaded {len(images)} reused evidence image(s) from MinIO.")
-
-    duplicate_bytes = images[0][1]
+    if photos and not found:
+        raise SystemExit(f"No JPEG, PNG or WebP photos in {photos}.")
+    # A photo used twice is flagged as a duplicate, so use one per report if you can.
+    images = [path.read_bytes() for path in found] or [make_photo() for _ in REPORT_SPECS]
     farmer_tokens: dict[str, str] = {}
     processed: list[tuple[ReportSpec, str]] = []
-    ai_report_ids: list[str] = []
+    report_ids: list[str] = []
     status_patches: list[tuple[str, str, str]] = []
 
     async with httpx.AsyncClient(base_url=base_url, timeout=60.0) as client:
@@ -359,31 +274,23 @@ async def main(base_url: str) -> None:
                     client, db, name=name, phone=phone, role="farmer"
                 )
 
-            for spec in REPORT_SPECS:
-                if spec.is_duplicate:
-                    img = duplicate_bytes
-                else:
-                    img = images[spec.image_index % len(images)][1]
+            for index, spec in enumerate(REPORT_SPECS):
+                img = images[0 if spec.is_duplicate else index % len(images)]
 
-                if spec.skip_ai:
-                    rid = await _create_pending_report(db, spec, img)
-                    print(f"  [PENDING] {spec.incident} @ {spec.village} -> {rid[:8]}...")
-                else:
-                    rid = await _submit_via_api(client, farmer_tokens[spec.farmer_phone], spec, img)
-                    ai_report_ids.append(rid)
-                    cv_note = "CV-Y" if spec.incident in CV_COVERED else "CV-N"
-                    print(f"  [SUBMIT]  {spec.incident} @ {spec.village} ({cv_note}) -> {rid[:8]}...")
-                    if spec.target_status:
-                        status_patches.append((
-                            rid,
-                            spec.target_status,
-                            f"SIH demo seed — marked {spec.target_status} for dashboard variety.",
-                        ))
+                rid = await _submit_via_api(client, farmer_tokens[spec.farmer_phone], spec, img)
+                report_ids.append(rid)
+                print(f"  [SUBMIT]  {spec.incident} @ {spec.village} -> {rid[:8]}...")
+                if spec.target_status:
+                    status_patches.append((
+                        rid,
+                        spec.target_status,
+                        f"SIH demo seed — marked {spec.target_status} for dashboard variety.",
+                    ))
 
                 processed.append((spec, rid))
 
-        if ai_report_ids:
-            await _wait_for_processing(client, official_token, ai_report_ids)
+        if report_ids:
+            await _wait_for_processing(client, official_token, report_ids)
 
         for rid, status, remarks in status_patches:
             await _patch_status(client, official_token, rid, status, remarks)
@@ -395,5 +302,6 @@ async def main(base_url: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Seed SIH demo data for FasalRakshak")
     parser.add_argument("--base-url", default=BASE_URL, help="FastAPI base URL")
+    parser.add_argument("--photos", type=Path, help="Folder of crop photos to use as evidence")
     args = parser.parse_args()
-    asyncio.run(main(args.base_url))
+    asyncio.run(main(args.base_url, args.photos))
