@@ -59,13 +59,16 @@ async def match_farms_to_weather_event(db: AsyncSession, event: WeatherEvent) ->
     """
     Task 2 — returns every farm whose registered location falls within
     event.affected_radius_km of the event's detected location.
+
+    Compares the two stored columns inside the database. Sending a location that was
+    loaded from the database back as a query parameter fails with "invalid geometry".
     """
     radius_metres = float(event.affected_radius_km) * 1000.0
 
-    stmt = select(Farm).where(
+    stmt = select(Farm).join(WeatherEvent, WeatherEvent.id == event.id).where(
         func.ST_DWithin(
             cast(Farm.location, Geography),
-            cast(event.location, Geography),
+            cast(WeatherEvent.location, Geography),
             radius_metres,
         )
     )

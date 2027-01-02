@@ -41,20 +41,30 @@ class SevereWeatherSignal:
     wind_speed_kmh: float
 
 
-def _classify_severity(rainfall: float, wind: float, temp: float) -> SevereWeatherSignal | None:
+def classify_forecast(current: dict, daily: dict) -> SevereWeatherSignal | None:
     """
     Returns a signal only if at least one metric crosses its severe threshold
-    (app/config.py). Event-type labels intentionally mirror the language
-    already used in weather_service.py so downstream claim text stays consistent.
+    (app/config.py). Uses the worst of the current reading and today's forecast,
+    so a dry hour does not hide a flood and a mild afternoon does not hide frost.
+    Event-type labels are mapped to incident types in draft_claim_service.py.
     """
+    def readings(current_key: str, daily_key: str) -> list[float]:
+        values = [current.get(current_key), *(daily.get(daily_key) or [])[:1]]
+        return [float(v) for v in values if v is not None]
+
+    rainfall = max(readings("rain", "rain_sum"), default=0.0)
+    wind = max(readings("wind_speed_10m", "wind_speed_10m_max"), default=0.0)
+    hottest = max(readings("temperature_2m", "temperature_2m_max"), default=25.0)
+    coldest = min(readings("temperature_2m", "temperature_2m_min"), default=25.0)
+
     if rainfall >= settings.weather_severe_rainfall_mm:
-        return SevereWeatherSignal("Heavy Rainfall / Flood Risk", rainfall, temp, wind)
+        return SevereWeatherSignal("Heavy Rainfall / Flood Risk", rainfall, hottest, wind)
     if wind >= settings.weather_severe_wind_kmh:
-        return SevereWeatherSignal("Severe Windstorm / Cyclone Risk", rainfall, temp, wind)
-    if temp >= settings.weather_severe_heat_c:
-        return SevereWeatherSignal("Extreme Heat / Drought Risk", rainfall, temp, wind)
-    if temp <= settings.weather_severe_frost_c:
-        return SevereWeatherSignal("Frost / Cold Snap Risk", rainfall, temp, wind)
+        return SevereWeatherSignal("Severe Windstorm / Cyclone Risk", rainfall, hottest, wind)
+    if hottest >= settings.weather_severe_heat_c:
+        return SevereWeatherSignal("Extreme Heat / Drought Risk", rainfall, hottest, wind)
+    if coldest <= settings.weather_severe_frost_c:
+        return SevereWeatherSignal("Frost / Cold Snap Risk", rainfall, hottest, wind)
     return None
 
 
@@ -63,7 +73,7 @@ async def _fetch_forecast(client: httpx.AsyncClient, lat: float, lon: float) -> 
         "latitude": lat,
         "longitude": lon,
         "current": "rain,temperature_2m,wind_speed_10m",
-        "daily": "rain_sum,temperature_2m_max,wind_speed_10m_max",
+        "daily": "rain_sum,temperature_2m_max,temperature_2m_min,wind_speed_10m_max",
         "forecast_days": 2,
         "timezone": "auto",
     }
@@ -133,21 +143,7 @@ async def poll_weather_for_all_regions(db: AsyncSession) -> int:
                 )
                 continue
 
-            current = data.get("current", {})
-            daily = data.get("daily", {})
-            rainfall = float(current.get("rain") or (daily.get("rain_sum") or [0.0])[0] or 0.0)
-            temp = float(
-                current.get("temperature_2m")
-                or (daily.get("temperature_2m_max") or [25.0])[0]
-                or 25.0
-            )
-            wind = float(
-                current.get("wind_speed_10m")
-                or (daily.get("wind_speed_10m_max") or [0.0])[0]
-                or 0.0
-            )
-
-            signal = _classify_severity(rainfall, wind, temp)
+            signal = classify_forecast(data.get("current", {}), data.get("daily", {}))
             if signal is None:
                 continue
 
