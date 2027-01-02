@@ -2,7 +2,7 @@ services:
   postgres:
     build:
       context: ./docker
-      dockerfile: postgres.Dockerfile
+      dockerfile: production-postgres.Dockerfile
     environment:
       POSTGRES_USER: fasalrakshak
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?required}"
@@ -33,7 +33,8 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    # MinIO stopped publishing images to Docker Hub and Quay. Chainguard builds the same server.
+    image: cgr.dev/chainguard/minio:latest@sha256:474964d16792c39330e2c0abbf52ed515c3e4ac0fcdec977705ee1eae4e63e60
     environment:
       MINIO_ROOT_USER: "${MINIO_ACCESS_KEY:?required}"
       MINIO_ROOT_PASSWORD: "${MINIO_SECRET_KEY:?required}"
@@ -44,7 +45,7 @@ services:
       - minio_data:/data
     command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD-SHELL", "MC_CONFIG_DIR=/tmp/.mc mc ready local"]
       interval: 10s
       timeout: 5s
       retries: 5
