@@ -5,7 +5,9 @@ import { Search, Map as MapIcon, List, CheckCircle2, XCircle, AlertTriangle, Clo
 import { SignOut } from "@/components/AccountGate";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiService, GeoCluster, WeatherSummary } from "@/lib/api";
+import { apiService, GeoCluster, hasCertificate, WeatherSummary } from "@/lib/api";
+import { identity } from "@/lib/session";
+import { CertificateButton } from "@/components/CertificateButton";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -13,6 +15,8 @@ export default function OfficialDashboard() {
   const [activeTab, setActiveTab] = useState<"map" | "list">("list");
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [remarks, setRemarks] = useState("");
+  const [search, setSearch] = useState("");
+  const [isAdmin] = useState(() => identity()?.role === "admin");
   const queryClient = useQueryClient();
 
   // Fetch Reports — only after official token is confirmed
@@ -41,6 +45,11 @@ export default function OfficialDashboard() {
     }
   });
 
+  const needle = search.trim().toLowerCase();
+  const visibleReports = reports?.filter((r) =>
+    [r.farmer_name, r.farmer_phone, r.village, r.district, r.crop_type, r.incident_type, r.status.replaceAll("_", " "), r.id]
+      .some((value) => value.toLowerCase().includes(needle)));
+
   const selectedReport = reports?.find(r => r.id === selectedReportId) || null;
 
   const handleStatusUpdate = (status: string) => {
@@ -59,7 +68,10 @@ export default function OfficialDashboard() {
       {/* LEFT SIDEBAR: Inbox */}
       <aside className="w-96 border-r border-border bg-card flex flex-col z-10 shadow-2xl relative">
         <div className="p-6 border-b border-border">
-          <div className="float-right"><SignOut /></div>
+          <div className="float-right flex items-center gap-3">
+            {isAdmin && <Link href="/dashboard/admin" className="text-xs text-primary hover:text-emerald-300">Admin</Link>}
+            <SignOut />
+          </div>
           <Link href="/" className="font-display font-bold text-xl text-white mb-6 block">
             Fasal<span className="text-primary">Rakshak</span> HQ
           </Link>
@@ -68,18 +80,21 @@ export default function OfficialDashboard() {
             <input 
               type="text" 
               placeholder="Search reports or farmers..." 
+              aria-label="Search reports or farmers"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-input border border-border rounded-lg pl-10 pr-4 py-2.5 text-sm text-white focus:ring-2 focus:ring-primary outline-none"
             />
           </div>
           <div className="flex gap-2 mt-4 p-1 bg-zinc-900 rounded-lg">
             <button 
-              onClick={() => { console.log("[DIAG] Inbox tab clicked — activeTab before:", activeTab); setActiveTab("list"); }}
+              onClick={() => setActiveTab("list")}
               className={`flex-1 flex items-center justify-center gap-2 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "list" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
               <List size={16} /> Inbox
             </button>
             <button 
-              onClick={() => { console.log("[DIAG] GIS Map tab clicked — activeTab before:", activeTab); setActiveTab("map"); }}
+              onClick={() => setActiveTab("map")}
               className={`flex-1 flex items-center justify-center gap-2 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "map" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
               <MapIcon size={16} /> GIS Map
@@ -95,7 +110,7 @@ export default function OfficialDashboard() {
               <AlertTriangle className="text-red-500 mx-auto mb-2" size={24} />
               <p className="text-red-400 text-sm">{error?.message || "Failed to load reports."}</p>
             </div>
-          ) : reports?.map((report) => (
+          ) : visibleReports?.map((report) => (
             <div 
               key={report.id}
               onClick={() => setSelectedReportId(report.id)}
@@ -117,14 +132,14 @@ export default function OfficialDashboard() {
                 <div className="flex items-center gap-2">
                   <Activity size={14} className={report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"} />
                   <span className={`text-sm font-bold ${report.confidence_score >= 80 ? "text-emerald-500" : "text-warning"}`}>
-                    {report.confidence_score}% Confidence
+                    {report.confidence_score}% evidence score
                     <small className="block text-amber-300">{report.confidence_score_label}</small>
                   </span>
                 </div>
               </div>
             </div>
           ))}
-          {reports?.length === 0 && <p className="text-center text-zinc-500 py-8">No reports found.</p>}
+          {visibleReports?.length === 0 && <p className="text-center text-zinc-500 py-8">No reports found.</p>}
         </div>
       </aside>
 
@@ -146,6 +161,9 @@ export default function OfficialDashboard() {
                   <span className="text-zinc-600 font-mono">({selectedReport.location.lat.toFixed(4)}, {selectedReport.location.lng.toFixed(4)})</span>
                 </p>
                 <p className="text-zinc-400 text-sm mt-1">Incident: {selectedReport.incident_type}</p>
+                {selectedReport.description && (
+                  <p className="text-zinc-300 text-sm mt-2 max-w-prose whitespace-pre-wrap">{selectedReport.description}</p>
+                )}
               </div>
               <div className="flex flex-col items-end gap-2">
                 <div className="flex gap-2">
@@ -171,6 +189,10 @@ export default function OfficialDashboard() {
                   placeholder="Audit remarks (optional)" 
                   className="bg-input border border-border text-xs text-white rounded px-3 py-1.5 w-full outline-none focus:border-primary"
                 />
+                {mutation.isError && (
+                  <p role="alert" className="text-xs text-red-400">The decision was not saved. Try again.</p>
+                )}
+                {hasCertificate(selectedReport.status) && <CertificateButton reportId={selectedReport.id} />}
               </div>
             </header>
 
@@ -181,14 +203,14 @@ export default function OfficialDashboard() {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={selectedReport.evidence_image_url} alt="Crop Evidence" className="w-full h-full object-cover rounded-xl" />
                 ) : (
-                  <p className="text-zinc-500 text-sm">Image unavailable (Pending MinIO sync)</p>
+                  <p className="text-zinc-500 text-sm">Photo unavailable</p>
                 )}
               </div>
 
               {/* AI Score Breakdown */}
               <div className="col-span-1 flex flex-col gap-4">
                 <div className="bg-card p-6 rounded-2xl border-t-4 border-t-primary shadow-xl">
-                  <h3 className="text-zinc-400 text-sm font-medium mb-1">Composite AI Confidence</h3>
+                  <h3 className="text-zinc-400 text-sm font-medium mb-1">Evidence Score</h3>
                   <div className="text-5xl font-display font-bold text-white mb-4">
                     <p className="text-xs text-amber-300 mb-2">{selectedReport.confidence_score_label}</p>
                     {selectedReport.confidence_score}<span className="text-xl text-zinc-500">%</span>
@@ -196,7 +218,7 @@ export default function OfficialDashboard() {
                   
                   {selectedReport.ai_assessment ? (
                     <div className="space-y-4">
-                      <div>
+                      {selectedReport.ai_assessment.damage_percentage !== null && <div>
                         <div className="flex justify-between text-xs mb-1">
                           <span className="text-zinc-400 text-ellipsis overflow-hidden whitespace-nowrap max-w-[120px]">{selectedReport.ai_assessment.damage_type} (CV)</span>
                           <span className="text-emerald-400">{selectedReport.ai_assessment.damage_percentage}%</span>
@@ -204,7 +226,7 @@ export default function OfficialDashboard() {
                         <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
                           <div className="h-full bg-emerald-400 transition-all duration-1000" style={{ width: `${selectedReport.ai_assessment.damage_percentage}%` }} />
                         </div>
-                      </div>
+                      </div>}
                       <div>
                         <div className="flex justify-between text-xs mb-1">
                           <span className="text-zinc-400 flex items-center gap-1"><CloudRain size={12}/> Weather Match</span>
@@ -224,6 +246,8 @@ export default function OfficialDashboard() {
                         </div>
                       </div>
                     </div>
+                  ) : selectedReport.status !== "submitted" ? (
+                    <p className="text-xs text-warning">Automatic checks are not available for this claim. Review it by hand.</p>
                   ) : (
                     <p className="text-xs text-zinc-500 animate-pulse flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> AI Processing pending...</p>
                   )}
@@ -232,20 +256,20 @@ export default function OfficialDashboard() {
                 <div className="bg-card p-6 rounded-2xl flex-1 shadow-xl overflow-y-auto">
                   <h3 className="text-zinc-400 text-sm font-medium mb-4">Integrity Flags</h3>
                   
-                  {selectedReport.ai_assessment?.anomaly_flags.length === 0 ? (
+                  {selectedReport.ai_assessment && selectedReport.anomaly_flags.length === 0 ? (
                     <div className="flex items-start gap-3 p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
                       <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
-                      <p className="text-xs leading-relaxed">No anomalies detected. Image and metadata are clean.</p>
+                      <p className="text-xs leading-relaxed">No problems found by the automatic checks.</p>
                     </div>
                   ) : (
-                    selectedReport.ai_assessment?.anomaly_flags.map((flag, i) => (
+                    selectedReport.anomaly_flags.map((flag, i) => (
                       <div key={i} className={`flex items-start gap-3 p-3 rounded-lg border mb-3 ${
                         flag.severity === 'critical' ? 'bg-red-500/10 border-red-500/20 text-red-500' :
                         'bg-warning/10 border-warning/20 text-warning'
                       }`}>
                         <AlertTriangle size={18} className="shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-xs font-bold uppercase tracking-wider mb-1">{flag.flag_type}</p>
+                          <p className="text-xs font-bold uppercase tracking-wider mb-1">{flag.flag_type.replaceAll("_", " ")}</p>
                           <p className="text-xs leading-relaxed opacity-90">{flag.reason}</p>
                         </div>
                       </div>
@@ -294,31 +318,11 @@ function clusterRadius(count: number): number {
   return Math.min(14 + Math.log2(count + 1) * 9, 58);
 }
 
-// Inline raster style — no remote JSON download needed, works on any network
-const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    "carto-dark": {
-      type: "raster",
-      tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-      ],
-      tileSize: 256,
-      attribution: "&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a> contributors &copy; <a href='https://carto.com/'>CARTO</a>",
-    },
-  },
-  layers: [
-    {
-      id: "carto-dark-layer",
-      type: "raster",
-      source: "carto-dark",
-      minzoom: 0,
-      maxzoom: 20,
-    },
-  ],
-};
+// Free OpenStreetMap vector tiles that need no API key: https://openfreemap.org
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
+
+// Copied into public/ by scripts/copy-map-worker.mjs
+maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
   const mapContainer = useRef<HTMLDivElement>(null);
@@ -331,7 +335,7 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
 
     map.current = new maplibregl.Map({
       container: mapContainer.current,
-      style: DARK_RASTER_STYLE,
+      style: MAP_STYLE,
       center: [78.9629, 22.5937], // Centre of India
       zoom: 4.5,
     });
@@ -419,13 +423,8 @@ function ClusteredMapComponent({ clusters }: { clusters: GeoCluster[] }) {
       });
     };
 
-    // If the map style is already loaded, render immediately.
-    // Otherwise wait for the load event (fires once per map instance).
-    if (m.loaded()) {
-      renderMarkers();
-    } else {
-      m.once("load", renderMarkers);
-    }
+    // Markers do not need the map tiles, so claims show even if the tiles fail to load.
+    renderMarkers();
 
     // Cleanup: remove markers if component unmounts or clusters changes again
     return () => {
@@ -511,7 +510,7 @@ function buildPopupHTML(p: Popup): string {
 
       <div style="margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; font-size:11px; color:#a1a1aa; margin-bottom:4px;">
-          <span>Avg AI Confidence<br/>${p.confidence_score_label}</span>
+          <span>Avg evidence score<br/>${p.confidence_score_label}</span>
           <span style="color:${confColor}; font-weight:700;">${confBar}%</span>
         </div>
         <div style="height:5px; background:#27272a; border-radius:99px; overflow:hidden;">
