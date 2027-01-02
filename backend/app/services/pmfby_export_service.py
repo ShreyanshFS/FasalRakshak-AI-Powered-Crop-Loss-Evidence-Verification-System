@@ -38,7 +38,7 @@ def _already_exported(report: LossReport) -> bool:
 
 
 def _latest_damage_percentage(report: LossReport) -> float | None:
-    if not report.ai_assessments:
+    if not report.ai_assessments or not report.ai_assessments[-1].damage_assessed:
         return None
     return float(report.ai_assessments[-1].damage_percentage)
 

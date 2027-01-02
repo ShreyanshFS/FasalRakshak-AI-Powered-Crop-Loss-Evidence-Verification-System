@@ -3,12 +3,13 @@ Computer Vision Service — per ML_SPECIFICATION.md:
   1. Laplacian variance blur detection (threshold < 80.0)
   2. 64-bit pHash perceptual hashing
   3. pHash → 64-dim binary float32 vector (for pgvector ANN search)
-  4. MobileNetV3-Small with 9-class crop-damage head (pretrained ImageNet weights + random head)
+  4. MobileNetV3-Small with 9-class crop-damage head, only if trained weights are configured
   5. Duplicate lookup via pgvector L2 distance (Hamming-equivalent on binary vectors)
 """
 from __future__ import annotations
 
 import io
+import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -21,7 +22,7 @@ from PIL import Image
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from torchvision import transforms
-from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small
+from torchvision.models import mobilenet_v3_small
 
 from app.config import settings
 from app.models.evidence import Evidence
@@ -69,35 +70,36 @@ SEVERITY_MAP: dict[str, float] = {
 _IMAGENET_MEAN = [0.485, 0.456, 0.406]
 _IMAGENET_STD = [0.229, 0.224, 0.225]
 
-_transform = transforms.Compose([
+IMAGE_TRANSFORM = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
     transforms.Normalize(_IMAGENET_MEAN, _IMAGENET_STD),
 ])
 
 
+def build_model(weights=None) -> nn.Module:
+    """MobileNetV3-Small with its final layer replaced by the crop-damage classes."""
+    model = mobilenet_v3_small(weights=weights)
+    model.classifier[3] = nn.Linear(model.classifier[3].in_features, settings.cv_num_classes)
+    return model
+
+
 @lru_cache(maxsize=1)
 def _load_model() -> nn.Module:
-    """
-    Load MobileNetV3-Small with ImageNet pretrained weights.
-    Replace the final classifier layer with a 9-class head (crop-damage classes).
-    The head weights are randomly initialised — representing the fine-tunable
-    interface described in ML_SPECIFICATION.md Decision 1-A.
-    """
-    model = mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.IMAGENET1K_V1)
-    # Replace classifier: [Linear(576→1024), Hardswish, Dropout, Linear(1024→9)]
-    in_features = model.classifier[3].in_features  # 1024
-    model.classifier[3] = nn.Linear(in_features, settings.cv_num_classes)
+    """Loads the trained weights written by scripts/train_damage_model.py."""
+    model = build_model()
+    model.load_state_dict(torch.load(settings.cv_weights_path, map_location="cpu", weights_only=True))
     model.eval()
     return model
 
 
 @dataclass
 class CVResult:
-    predicted_class: str
-    damage_type: str
-    damage_percentage: float
-    vision_confidence: float   # 0.0 – 1.0
+    # These four are None while no trained model is configured.
+    predicted_class: str | None
+    damage_type: str | None
+    damage_percentage: float | None
+    vision_confidence: float | None  # 0.0 – 1.0
     blur_score: float          # Laplacian variance
     quality_score: float       # 0.0 – 100.0, normalised from blur_score
     perceptual_hash: str       # 64-char hex
@@ -135,7 +137,7 @@ def _run_cv_model(pil_img: Image.Image) -> tuple[str, float, float]:
     Runs fully on CPU — no GPU required for SIH demo.
     """
     model = _load_model()
-    tensor = _transform(pil_img).unsqueeze(0)  # [1, 3, 224, 224]
+    tensor = IMAGE_TRANSFORM(pil_img).unsqueeze(0)  # [1, 3, 224, 224]
     with torch.no_grad():
         logits = model(tensor)                  # [1, 9]
         probs = torch.softmax(logits, dim=1)[0]
@@ -157,11 +159,13 @@ async def analyse_image(image_bytes: bytes) -> CVResult:
     blur = _compute_blur(np_rgb)
     quality = _normalise_blur_to_quality(blur)
     phash_hex, embedding = _compute_phash(pil_img)
-    pred_class, confidence, damage_pct = _run_cv_model(pil_img)
+    pred_class = confidence = damage_pct = None
+    if settings.cv_weights_path:
+        pred_class, confidence, damage_pct = _run_cv_model(pil_img)
 
     return CVResult(
         predicted_class=pred_class,
-        damage_type=DAMAGE_TYPE_MAP[pred_class],
+        damage_type=DAMAGE_TYPE_MAP[pred_class] if pred_class else None,
         damage_percentage=damage_pct,
         vision_confidence=confidence,
         blur_score=round(blur, 2),
@@ -172,7 +176,7 @@ async def analyse_image(image_bytes: bytes) -> CVResult:
 
 
 async def find_duplicate(
-    db: AsyncSession, embedding: list[float], exclude_evidence_id: str | None = None
+    db: AsyncSession, embedding: list[float], exclude_evidence_id: uuid.UUID | None = None
 ) -> Evidence | None:
     """
     Use pgvector L2 distance to find the nearest existing evidence embedding.
@@ -190,10 +194,11 @@ async def find_duplicate(
         SELECT id FROM evidence
         WHERE hash_embedding IS NOT NULL
           AND (hash_embedding <-> CAST(:vec AS vector)) <= :threshold
+          AND (CAST(:exclude AS uuid) IS NULL OR id <> CAST(:exclude AS uuid))
         ORDER BY (hash_embedding <-> CAST(:vec AS vector))
         LIMIT 1
         """
-    ).bindparams(vec=vector_literal, threshold=L2_THRESHOLD)
+    ).bindparams(vec=vector_literal, threshold=L2_THRESHOLD, exclude=exclude_evidence_id)
 
     result = await db.execute(stmt)
     row = result.fetchone()
