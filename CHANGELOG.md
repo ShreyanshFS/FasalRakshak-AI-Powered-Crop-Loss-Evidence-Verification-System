@@ -1,5 +1,23 @@
 # CHANGELOG: FasalRakshak
 
+## [1.3.0-mvp] - 2027-01-02
+
+### Fixed
+- Claims no longer get stuck in `submitted`. Failed processing is retried, then sent to an official for manual review. Lost queue events are recovered.
+- Frost claims are scored on the night's minimum temperature, not the day's maximum. Missing weather data is no longer replaced with made-up values.
+- An ongoing storm creates one draft claim per farm, not one every hour.
+- The offline queue retries after network errors and signing in again. Resending a claim never creates a second one.
+- Weather alerts create draft claims again. Matching farms to a saved alert failed with "invalid geometry".
+- The officials' map uses OpenFreeMap, because the old tile provider now needs an API key. Claims show on it even if the tiles do not load.
+- A failed address lookup no longer fills in "Demo Village, Karnal".
+- `docker compose up` works again: MinIO and the old PostGIS base image are no longer available from their previous sources.
+
+### Added
+- Date of damage, description and editable address in the farmer form.
+- Certificate downloads, dashboard search, and an admin page for PMFBY export and official accounts.
+- Warnings when a photo's own GPS or date does not match the claim.
+- `scripts/train_damage_model.py`. Until a model is trained, the app makes no damage predictions.
+
 ## [1.2.0-phase7-pmfby-handoff] - 2026-08-20
 
 ### Added

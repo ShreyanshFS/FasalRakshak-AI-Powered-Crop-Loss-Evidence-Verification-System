@@ -37,11 +37,14 @@
         "blur_score": 184.2,
         "weather_correlation": 85.0,
         "anomaly_flags": []
-      }
+      },
+      "anomaly_flags": []
     }
   ]
 }
 ```
+* `crop_detected`, `damage_type` and `damage_percentage` are `null` while no trained damage model is configured.
+* `ai_assessment` is `null` if the automatic checks failed. The claim is then `under_review` with a `processing_failed` entry in the top-level `anomaly_flags`.
 
 ---
 
@@ -49,12 +52,14 @@
 * **Description**: Submits a new crop loss report with evidence image.
 * **Content-Type**: `multipart/form-data`
 * **Form Fields**:
-  - `farmer_name` (string)
-  - `farmer_phone` (string)
   - `crop_type` (string)
   - `incident_type` (string)
   - `village`, `district`, `state` (string)
   - `lat`, `lng` (float)
+  - `incident_time` (ISO-8601 date and time, not in the future)
+  - `description` (string, optional)
+  - `draft_id` (UUID, optional): confirms a weather-triggered draft
+  - `report_id` (UUID, optional): an id chosen by the client. Sending the same claim again with the same id returns the saved claim instead of creating another.
   - `file` (binary image)
 * **Response `201 Created`**:
 ```json

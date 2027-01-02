@@ -121,7 +121,7 @@ def generate_certificate_pdf(
     ]))
     story.append(claim_table)
 
-    if report.ai_assessments:
+    if report.ai_assessments and report.ai_assessments[-1].damage_assessed:
         latest_ai = report.ai_assessments[-1]
         story.append(Paragraph("AI Assessment Summary", section_style))
         ai_table = Table(

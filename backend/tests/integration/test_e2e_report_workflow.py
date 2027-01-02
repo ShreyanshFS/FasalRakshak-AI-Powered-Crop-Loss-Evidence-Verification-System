@@ -1,7 +1,7 @@
 """
 End-to-end integration test — Phase 4 / TESTING.md §2.
 
-Flow: farmer submits report (reused MinIO image) → AI pipeline scores it →
+Flow: farmer submits report → AI pipeline scores it →
 official reviews inbox → official verifies/rejects → audit log written.
 
 Requires: docker compose up -d (Postgres, Redis, MinIO) and network for Open-Meteo.
@@ -17,9 +17,8 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from app.config import settings
 from app.models.case_history import CaseHistory
-from tests.helpers.demo_images import load_demo_images
+from tests.helpers.photos import make_photo
 
 pytestmark = pytest.mark.integration
 
@@ -89,19 +88,8 @@ async def _wait_for_ai_processing(
 async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_session):
     """
     Full workflow: submit → AI scores → official verifies with audit trail.
-    Uses a real image reused from MinIO (not newly generated).
     """
-    demo_images = load_demo_images(
-        endpoint=settings.minio_endpoint,
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        bucket=settings.minio_bucket_name,
-        max_count=1,
-    )
-    assert demo_images, (
-        "No usable demo images in MinIO. Run manual testing first or execute seed_demo_data.py."
-    )
-    _object_key, image_bytes = demo_images[0]
+    image_bytes = make_photo()
 
     suffix = uuid.uuid4().hex[:8]
     farmer_token = await _register(
@@ -152,9 +140,8 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
 
     # Score breakdown fields exposed via API
     assert ai["quality_score"] > 0, "quality score (Q) should be populated from CV blur analysis"
-    assert ai["crop_detected"], "CV crop prediction should be set"
-    assert ai["damage_type"], "CV damage type should be set"
-    assert 0 <= ai["damage_percentage"] <= 100
+    # No trained model is configured, so nothing may be claimed about the damage
+    assert ai["crop_detected"] is ai["damage_type"] is ai["damage_percentage"] is None
     assert ai["weather_correlation"] >= 0, "weather correlation (W) should be populated"
     assert report["evidence_image_url"], "presigned evidence URL should be available"
 
@@ -165,7 +152,7 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
     )
 
     assert report["status"] == "under_review"
-    assert report["confidence_score_label"] == "experimental: damage model untrained"
+    assert report["confidence_score_label"] == "Photo quality, weather and duplicate checks only"
 
     # ── 4. Official verifies the claim ───────────────────────────────────────
     verify_resp = await client.patch(
@@ -203,17 +190,7 @@ async def test_farmer_submit_ai_scoring_official_review(client: AsyncClient, db_
 @pytest.mark.asyncio
 async def test_official_can_reject_report(client: AsyncClient):
     """PATCH /api/reports/{id}/status with rejected — second half of review workflow."""
-    demo_images = load_demo_images(
-        endpoint=settings.minio_endpoint,
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        bucket=settings.minio_bucket_name,
-        max_count=1,
-    )
-    if not demo_images:
-        pytest.skip("No demo images in MinIO")
-
-    _, image_bytes = demo_images[0]
+    image_bytes = make_photo()
     suffix = uuid.uuid4().hex[:8]
 
     farmer_token = await _register(

@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     redis_stream_name: str = "fasalrakshak:events"
     redis_consumer_group: str = "ai_workers"
+    # A claim whose processing fails is retried after this delay, up to
+    # ai_max_attempts in total. After that an official reviews it by hand.
+    ai_retry_idle_ms: int = 30_000
+    ai_max_attempts: int = 3
 
     # MinIO
     minio_endpoint: str
@@ -81,7 +85,10 @@ class Settings(BaseSettings):
     phash_hamming_threshold: int = 4
     cv_model_name: str = "mobilenet_v3_small"
     cv_num_classes: int = 9
-    cv_model_version: str = "v1.0.0-pretrained"
+    # Checkpoint written by scripts/train_damage_model.py. While this is empty the
+    # damage model is off: nothing is predicted and it does not affect the score.
+    cv_weights_path: str = ""
+    cv_model_version: str = "v1.0.0"
 
 
 settings = Settings()

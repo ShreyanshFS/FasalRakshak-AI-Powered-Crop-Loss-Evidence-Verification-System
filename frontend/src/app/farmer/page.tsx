@@ -1,21 +1,29 @@
 "use client";
 
 import { Suspense, useCallback, useState, useRef, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Camera, MapPin, UploadCloud, AlertCircle, CheckCircle2, WifiOff, RefreshCcw } from "lucide-react";
 import Link from "next/link";
 import { SignOut } from "@/components/AccountGate";
-import { farmerId } from "@/lib/session";
 import { apiService } from "@/lib/api";
-import { saveOfflineReport, getOfflineReports, removeOfflineReport } from "@/lib/db";
+import { countPendingOfflineClaims } from "@/lib/offline/db";
+import { type SubmitOutcome, useOfflineClaimSubmit } from "@/lib/offline/useOfflineClaimSubmit";
+
+const inputClass =
+  "w-full bg-input border border-border rounded-xl p-4 text-white outline-none focus:ring-2 focus:ring-primary focus:border-transparent";
+
+/** yyyy-mm-dd in the phone's own time zone, as <input type="date"> expects. */
+function localDay(date = new Date()) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
 
 export default function FarmerPortal() {
   return <Suspense fallback={null}><FarmerForm /></Suspense>;
 }
 
 function FarmerForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const [owner] = useState(() => farmerId());
   // Phase 6.4 — set when arriving from a weather-triggered draft claim
   // (claims/page.tsx's DraftClaimCard links here as /farmer?draft_id=...).
   const draftId = searchParams.get("draft_id");
@@ -23,59 +31,69 @@ function FarmerForm() {
   const [step, setStep] = useState(1);
   const [isLocating, setIsLocating] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { submitClaim, isSubmitting } = useOfflineClaimSubmit();
+  const [outcome, setOutcome] = useState<SubmitOutcome | null>(null);
+  const [error, setError] = useState("");
   const [pendingSync, setPendingSync] = useState(0);
   // Form State
   const [cropType, setCropType] = useState("Wheat");
   const [incidentType, setIncidentType] = useState("Flood");
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
-  const [geocodeData, setGeocodeData] = useState<{ village: string; district: string; state: string } | null>(null);
+  const [address, setAddress] = useState({ village: "", district: "", state: "" });
+  const [damageDay, setDamageDay] = useState(() => localDay());
+  const [description, setDescription] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const checkPendingSync = useCallback(async () => {
-    const offlineReports = await getOfflineReports();
-    setPendingSync(offlineReports.length);
+    setPendingSync(await countPendingOfflineClaims());
   }, []);
 
+  // Start from what the weather alert was about, not from the form's defaults.
+  useEffect(() => {
+    if (!draftId) return;
+    apiService.getMyReports().then((reports) => {
+      const draft = reports.find((r) => r.id === draftId);
+      if (!draft) return;
+      setCropType(draft.crop_type);
+      setIncidentType(draft.incident_type);
+      setDamageDay(localDay(new Date(draft.incident_time)));
+      setAddress({ village: draft.village, district: draft.district, state: draft.state });
+    }).catch(() => undefined); // offline: the farmer can still choose by hand
+  }, [draftId]);
+
   const requestLocation = () => {
-    setIsLocating(true);
-    if ("geolocation" in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          setLocation({ lat, lng });
-
-          try {
-            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
-            const data = await res.json();
-            
-            setGeocodeData({
-              village: data.address.village || data.address.town || data.address.city || "Unknown Location",
-              district: data.address.county || data.address.state_district || "Unknown District",
-              state: data.address.state || "Unknown State"
-            });
-          } catch (error) {
-            console.error("Geocoding failed", error);
-            setGeocodeData({ village: "Demo Village", district: "Karnal", state: "Haryana" });
-          }
-
-          setIsLocating(false);
-        },
-        (err) => {
-          console.error(err);
-          alert("Could not get location. Please enable GPS permissions.");
-          setIsLocating(false);
-        },
-        { enableHighAccuracy: true }
-      );
-    } else {
-      alert("Geolocation is not supported by your browser.");
-      setIsLocating(false);
+    setError("");
+    if (!("geolocation" in navigator)) {
+      setError("This browser cannot provide a GPS location.");
+      return;
     }
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords: { latitude: lat, longitude: lng } }) => {
+        setLocation({ lat, lng });
+        setIsLocating(false);
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
+          const { address: found } = await res.json();
+          // Only fill what the farmer has not already entered.
+          setAddress((current) => ({
+            village: current.village || found.village || found.town || found.city || "",
+            district: current.district || found.state_district || found.county || "",
+            state: current.state || found.state || "",
+          }));
+        } catch {
+          // Offline or not found: the address fields stay empty for the farmer to fill in.
+        }
+      },
+      () => {
+        setError("Could not get your location. Allow GPS for this site and try again.");
+        setIsLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 20_000 }
+    );
   };
 
   const handleImageCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -86,111 +104,54 @@ function FarmerForm() {
     }
   };
 
-  const syncOfflineReports = useCallback(async () => {
-    if (!navigator.onLine) return;
-    const offlineReports = await getOfflineReports();
-    
-    for (const report of offlineReports) {
-      try {
-        const formData = new FormData();
-        formData.append("crop_type", report.crop_type);
-        formData.append("incident_type", report.incident_type);
-        formData.append("village", report.village);
-        formData.append("district", report.district);
-        formData.append("state", report.state);
-        formData.append("lat", report.lat.toString());
-        formData.append("lng", report.lng.toString());
-        formData.append("incident_time", report.incident_time);
-        if (report.draft_id) {
-          formData.append("draft_id", report.draft_id);
-        }
-        
-        // Reconstruct File from ArrayBuffer
-        const file = new File([report.file_buffer], "evidence.jpg", { type: report.file_type });
-        formData.append("file", file);
-
-        await apiService.submitReport(formData, report.owner);
-        await removeOfflineReport(report.id);
-      } catch (error) {
-        console.error("Failed to sync report:", report.id, error);
-      }
-    }
-    await checkPendingSync();
-  }, [checkPendingSync]);
-
   useEffect(() => {
     const update = () => {
       setIsOnline(navigator.onLine);
-      if (navigator.onLine) void syncOfflineReports();
-      else void checkPendingSync();
+      void checkPendingSync();
     };
     const timer = window.setTimeout(update, 0);
+    const interval = window.setInterval(checkPendingSync, 5000);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     return () => {
       clearTimeout(timer);
+      clearInterval(interval);
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
     };
-  }, [checkPendingSync, syncOfflineReports]);
+  }, [checkPendingSync]);
+
+  const addressComplete = Object.values(address).every((value) => value.trim());
 
   const handleSubmit = async () => {
-    if (!owner || owner !== farmerId()) return;
-    if (!location || !imageFile || !geocodeData) {
-      alert("Location data is missing. Please ensure GPS is enabled.");
+    if (!location || !imageFile || !addressComplete || !damageDay) return;
+    setError("");
+    const result = await submitClaim({
+      cropType,
+      incidentType,
+      village: address.village.trim(),
+      district: address.district.trim(),
+      state: address.state.trim(),
+      ...location,
+      // Only the day matters for the weather check. Noon keeps it the same day in UTC.
+      incidentTime: damageDay === localDay()
+        ? new Date().toISOString()
+        : new Date(`${damageDay}T12:00:00`).toISOString(),
+      description: description.trim(),
+      draftId,
+      photo: imageFile,
+      photoName: imageFile.name,
+    });
+    if (result.status === "error") {
+      setError(result.message);
       return;
     }
-    setIsSubmitting(true);
-
-    try {
-      const now = new Date().toISOString();
-      const { village, district, state } = geocodeData;
-
-      if (isOnline) {
-        const formData = new FormData();
-        formData.append("crop_type", cropType);
-        formData.append("incident_type", incidentType);
-        formData.append("village", village);
-        formData.append("district", district);
-        formData.append("state", state);
-        formData.append("lat", location.lat.toString());
-        formData.append("lng", location.lng.toString());
-        formData.append("incident_time", now);
-        formData.append("file", imageFile);
-        if (draftId) {
-          formData.append("draft_id", draftId);
-        }
-
-        await apiService.submitReport(formData, owner);
-      } else {
-        // Save to IndexedDB
-        const buffer = await imageFile.arrayBuffer();
-        await saveOfflineReport({
-          owner,
-          id: crypto.randomUUID(),
-          draft_id: draftId,
-          crop_type: cropType,
-          incident_type: incidentType,
-          village, district, state,
-          lat: location.lat,
-          lng: location.lng,
-          incident_time: now,
-          description: "",
-          file_buffer: buffer,
-          file_type: imageFile.type,
-          timestamp: Date.now()
-        });
-        checkPendingSync();
-      }
-
-      setStep(3);
-    } catch (error) {
-      console.error(error);
-      alert("An error occurred while submitting the report.");
-    } finally {
-      setIsSubmitting(false);
-    }
+    setOutcome(result);
+    setStep(3);
+    void checkPendingSync();
   };
+
+  const submitted = outcome?.status === "submitted";
 
   return (
     <main className="min-h-screen bg-background flex flex-col w-full md:max-w-7xl mx-auto border-x border-border shadow-2xl relative">
@@ -233,7 +194,7 @@ function FarmerForm() {
               <select 
                 value={cropType}
                 onChange={(e) => setCropType(e.target.value)}
-                className="w-full bg-input border border-border rounded-xl p-4 text-white appearance-none outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                className={`${inputClass} appearance-none`}
               >
                 <option value="Wheat">Wheat</option>
                 <option value="Rice">Rice / Paddy</option>
@@ -246,7 +207,7 @@ function FarmerForm() {
               <select 
                 value={incidentType}
                 onChange={(e) => setIncidentType(e.target.value)}
-                className="w-full bg-input border border-border rounded-xl p-4 text-white appearance-none outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+                className={`${inputClass} appearance-none`}
               >
                 <option value="Flood">Flood</option>
                 <option value="Drought">Drought</option>
@@ -258,10 +219,25 @@ function FarmerForm() {
                 <option value="Landslide">Landslide</option>
               </select>
             </div>
+
+            <label className="space-y-2 text-sm font-medium text-zinc-300">
+              When did the damage happen?
+              <input type="date" value={damageDay} max={localDay()} required
+                onChange={(e) => setDamageDay(e.target.value)}
+                className={`${inputClass} mt-2 [color-scheme:dark]`} />
+            </label>
+
+            <label className="space-y-2 text-sm font-medium text-zinc-300">
+              What happened? (optional)
+              <textarea value={description} maxLength={1000} rows={3}
+                onChange={(e) => setDescription(e.target.value)}
+                className={`${inputClass} mt-2`} />
+            </label>
             
             <button 
               type="button"
-              onClick={() => { console.log("[DIAG] Next Step clicked — current step:", step); setStep(2); }}
+              disabled={!damageDay}
+              onClick={() => setStep(2)}
               className="mt-auto w-full bg-primary hover:bg-emerald-400 text-primary-foreground font-semibold py-4 rounded-xl transition-colors"
             >
               Next Step
@@ -273,7 +249,7 @@ function FarmerForm() {
           <div className="space-y-6 flex-1 flex flex-col animate-in fade-in slide-in-from-right-4">
             <input 
               type="file" 
-              accept="image/*" 
+              accept="image/jpeg,image/png,image/webp"
               capture="environment" 
               className="hidden" 
               ref={fileInputRef} 
@@ -325,6 +301,20 @@ function FarmerForm() {
                 )}
                 {location && <CheckCircle2 className="text-primary" size={20} />}
               </div>
+
+              {location && (
+                <div className="grid gap-3 md:grid-cols-3">
+                  {(["village", "district", "state"] as const).map((field) => (
+                    <label key={field} className="text-sm font-medium text-zinc-300 capitalize">
+                      {field}
+                      <input value={address[field]} maxLength={100} required
+                        onChange={(e) => setAddress({ ...address, [field]: e.target.value })}
+                        className={`${inputClass} mt-2`} />
+                    </label>
+                  ))}
+                </div>
+              )}
+              {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
             </div>
 
             <div className="flex gap-4 mt-auto">
@@ -336,7 +326,7 @@ function FarmerForm() {
               </button>
               <button 
                 onClick={handleSubmit}
-                disabled={!location || !geocodeData || !imageFile || isSubmitting}
+                disabled={!location || !addressComplete || !imageFile || isSubmitting}
                 className="w-2/3 bg-primary hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold py-4 rounded-xl transition-colors flex items-center justify-center gap-2"
               >
                 {isSubmitting ? "Submitting..." : isOnline ? "Submit Claim" : "Queue Offline"} 
@@ -348,21 +338,24 @@ function FarmerForm() {
 
         {step === 3 && (
           <div className="space-y-6 flex-1 flex flex-col items-center justify-center text-center animate-in zoom-in-95">
-            <div className={`w-24 h-24 rounded-full flex items-center justify-center mb-4 ${isOnline ? 'bg-primary/20 text-primary' : 'bg-warning/20 text-warning'}`}>
+            <div className={`w-24 h-24 rounded-full flex items-center justify-center mb-4 ${submitted ? 'bg-primary/20 text-primary' : 'bg-warning/20 text-warning'}`}>
               <CheckCircle2 size={48} />
             </div>
             <h2 className="text-3xl font-display font-bold text-white">
-              {isOnline ? "Claim Submitted!" : "Claim Queued Offline"}
+              {submitted ? "Claim Submitted!" : "Claim Queued Offline"}
             </h2>
             <p className="text-zinc-400">
-              {isOnline 
-                ? "Your evidence is being analyzed by our AI verification engine. You will be notified once the inspection is complete."
+              {submitted 
+                ? "We are checking your photo and the weather on that day. An official will then review your claim. Follow it under My Claims."
                 : "Your claim has been securely saved to your device. It will automatically upload as soon as you regain internet connection."}
             </p>
             
             <button 
               onClick={() => {
+                if (draftId) router.replace("/farmer"); // that alert is confirmed now
                 setStep(1);
+                setOutcome(null);
+                setDescription("");
                 setImageFile(null);
                 setPreviewUrl(null);
               }}

@@ -37,10 +37,15 @@ _THRESHOLDS: dict[str, dict[str, float]] = {
 }
 
 
+class WeatherUnavailable(Exception):
+    """Open-Meteo has no reading for this place and date."""
+
+
 @dataclass
 class WeatherResult:
     rainfall_mm: float
     max_temperature: float
+    min_temperature: float
     wind_speed_kmh: float
     event_type: str
     anomaly_score: float   # 0.0–100.0
@@ -48,7 +53,7 @@ class WeatherResult:
     timestamp: datetime
 
 
-def _derive_event_type(rainfall: float, wind: float, temp: float) -> str:
+def _derive_event_type(rainfall: float, wind: float, temp: float, min_temp: float) -> str:
     if rainfall > 50:
         return "Extreme Rainfall / Flood"
     if rainfall > 20:
@@ -59,7 +64,7 @@ def _derive_event_type(rainfall: float, wind: float, temp: float) -> str:
         return "Hailstorm / Storm"
     if rainfall < 1 and temp > 38:
         return "Drought / Heat Stress"
-    if temp < 2:
+    if min_temp < 2:
         return "Frost / Cold Snap"
     return "Normal / Mild"
 
@@ -69,6 +74,7 @@ def _compute_anomaly_score(
     rainfall: float,
     wind: float,
     temp: float,
+    min_temp: float,
 ) -> float:
     """
     Computes 0–100 weather anomaly correlation score.
@@ -82,9 +88,10 @@ def _compute_anomaly_score(
         wind_score = 50.0  # irrelevant for drought
         return round(min(100.0, (rain_score * 0.8) + (wind_score * 0.2)), 2)
 
-    # Frost is inverse — low temperature should score high
+    # Frost is inverse — low temperature should score high. Frost forms overnight,
+    # so this uses the day's minimum: -5°C or colder scores 100, 5°C or warmer 0.
     if "Frost" in incident_type:
-        temp_score = max(0.0, 100.0 - ((temp - (-5.0)) / 10.0) * 100.0)
+        temp_score = max(0.0, 100.0 - ((min_temp - (-5.0)) / 10.0) * 100.0)
         return round(min(100.0, max(0.0, temp_score)), 2)
 
     # Fire — high temp + low rainfall = high score
@@ -124,7 +131,7 @@ async def fetch_weather_correlation(
         "longitude": lon,
         "start_date": date_str,
         "end_date": date_str,
-        "daily": "rain_sum,temperature_2m_max,wind_speed_10m_max",
+        "daily": "rain_sum,temperature_2m_max,temperature_2m_min,wind_speed_10m_max",
         "timezone": "auto",
     }
 
@@ -134,16 +141,22 @@ async def fetch_weather_correlation(
         data = resp.json()
 
     daily = data.get("daily", {})
-    rainfall = float((daily.get("rain_sum") or [0.0])[0] or 0.0)
-    temp = float((daily.get("temperature_2m_max") or [30.0])[0] or 30.0)
-    wind = float((daily.get("wind_speed_10m_max") or [10.0])[0] or 10.0)
+    readings = [
+        (daily.get(key) or [None])[0]
+        for key in ("rain_sum", "temperature_2m_max", "temperature_2m_min", "wind_speed_10m_max")
+    ]
+    if any(value is None for value in readings):
+        # Guessing here would give the claim a made-up weather score.
+        raise WeatherUnavailable(f"No Open-Meteo data for {lat}, {lon} on {date_str}")
+    rainfall, temp, min_temp, wind = map(float, readings)
 
-    event_type = _derive_event_type(rainfall, wind, temp)
-    anomaly_score = _compute_anomaly_score(incident_type, rainfall, wind, temp)
+    event_type = _derive_event_type(rainfall, wind, temp, min_temp)
+    anomaly_score = _compute_anomaly_score(incident_type, rainfall, wind, temp, min_temp)
 
     return WeatherResult(
         rainfall_mm=round(rainfall, 2),
         max_temperature=round(temp, 1),
+        min_temperature=round(min_temp, 1),
         wind_speed_kmh=round(wind, 2),
         event_type=event_type,
         anomaly_score=anomaly_score,

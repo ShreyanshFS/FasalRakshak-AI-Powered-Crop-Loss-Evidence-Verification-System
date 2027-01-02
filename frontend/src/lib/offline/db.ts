@@ -40,6 +40,7 @@ export interface OfflineClaim {
   syncAttempts: number;
   lastError: string | null;
   serverReportId: string | null; // populated once synced
+  rejected?: boolean; // the server refused it; only a manual retry sends it again
 }
 
 interface FasalRakshakDB extends DBSchema {
@@ -69,14 +70,17 @@ function getDB(): Promise<IDBPDatabase<FasalRakshakDB>> {
   return dbPromise;
 }
 
-/** Generates a client-side id without requiring a crypto.randomUUID polyfill check at call sites. */
+/** A UUID, which the server also uses as the claim's id so a resend is never a second claim. */
 export function generateLocalId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+  if (typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  // Fallback for older WebViews sometimes seen on low-end Android devices in
-  // low-connectivity rural areas — this is exactly the audience Phase 8 targets.
-  return `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  // crypto.randomUUID is missing in older WebViews and on plain-HTTP pages.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
 export async function saveOfflineClaim(
@@ -107,12 +111,14 @@ export async function getPendingOfflineClaims(): Promise<OfflineClaim[]> {
   const db = await getDB();
   const pending = await db.getAllFromIndex(STORE_NAME, "by-status", "pending");
   const failed = await db.getAllFromIndex(STORE_NAME, "by-status", "failed");
-  return [...pending, ...failed].filter(isOwned).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // "syncing" means a tab was closed mid-upload. Only one sync runs at a time.
+  const interrupted = await db.getAllFromIndex(STORE_NAME, "by-status", "syncing");
+  return [...pending, ...failed, ...interrupted].filter(isOwned).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 export async function updateClaimStatus(
   localId: string,
-  patch: Partial<Pick<OfflineClaim, "syncStatus" | "syncAttempts" | "lastError" | "serverReportId">>
+  patch: Partial<Pick<OfflineClaim, "syncStatus" | "syncAttempts" | "lastError" | "serverReportId" | "rejected">>
 ): Promise<void> {
   const db = await getDB();
   const existing = await db.get(STORE_NAME, localId);

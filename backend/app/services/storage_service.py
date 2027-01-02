@@ -22,6 +22,15 @@ def _get_client() -> Minio:
     )
 
 
+def object_url(object_name: str) -> str:
+    """Internal reference stored in evidence.file_url. Browsers get a presigned URL instead."""
+    return f"http://{settings.minio_endpoint}/{settings.minio_bucket_name}/{object_name}"
+
+
+def object_name_from_url(file_url: str) -> str:
+    return file_url.split(f"{settings.minio_bucket_name}/", 1)[-1]
+
+
 def ensure_bucket_exists() -> None:
     """Creates the evidence bucket if it does not already exist."""
     client = _get_client()

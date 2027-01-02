@@ -7,6 +7,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 
+# model_version values for rows where no trained model looked at the photo.
+# "v1.0.0-pretrained" rows came from a model with a random final layer.
+NO_MODEL = "none"
+_UNTRAINED_VERSIONS = {NO_MODEL, "v1.0.0-pretrained"}
+
 
 class AIAssessment(Base):
     __tablename__ = "ai_assessments"
@@ -28,3 +33,7 @@ class AIAssessment(Base):
 
     # Relationships
     loss_report: Mapped["LossReport"] = relationship(back_populates="ai_assessments")  # type: ignore[name-defined]
+
+    @property
+    def damage_assessed(self) -> bool:
+        return self.model_version not in _UNTRAINED_VERSIONS

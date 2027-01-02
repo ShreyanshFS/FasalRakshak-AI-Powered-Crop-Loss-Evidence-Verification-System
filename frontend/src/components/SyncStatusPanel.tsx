@@ -83,7 +83,7 @@ export function SyncStatusPanel() {
   const handleRetryAll = async () => {
     setIsRetrying(true);
     try {
-      await syncPendingClaims();
+      await syncPendingClaims({ includeRejected: true });
       await refresh();
     } finally {
       setIsRetrying(false);
@@ -128,8 +128,8 @@ export function SyncStatusPanel() {
               <p className="text-xs text-muted-foreground truncate">
                 {claim.village}, {claim.district}
               </p>
-              {claim.syncStatus === "failed" && claim.lastError && (
-                <p className="text-xs text-red-600 mt-1">{claim.lastError}</p>
+              {claim.lastError && (
+                <p className="text-xs text-red-400 mt-1">{claim.lastError}</p>
               )}
             </div>
             <div className="flex flex-col items-end gap-2 shrink-0">

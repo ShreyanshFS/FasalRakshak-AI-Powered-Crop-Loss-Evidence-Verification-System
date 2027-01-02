@@ -13,11 +13,13 @@ import { API_BASE, accessToken } from "../session";
  *   2. On page load, if already online.
  *   3. When the service worker wakes the tab via a Background Sync message.
  *
- * Concurrency note: multiple triggers can fire close together (e.g. the
- * 'online' event and an immediate SW wake-up). syncPendingClaims() guards
- * against overlapping runs with a simple in-memory flag — good enough for a
- * single-tab PWA; a cross-tab lock (Web Locks API) would be the next
- * hardening step if multi-tab usage becomes common.
+ * Only one sync runs at a time, across tabs where the browser supports Web Locks.
+ *
+ * Every claim ends a run in one of three states:
+ *   - Sent: removed from the device.
+ *   - Not sent yet (no network, server busy, signed out): tried again on the next trigger.
+ *   - Rejected by the server (4xx): kept, with the reason, until the farmer retries or
+ *     discards it. Resending it automatically would only waste their data.
  */
 import {
   type OfflineClaim,
@@ -27,20 +29,13 @@ import {
 } from "./db";
 
 const SUBMIT_URL = API_BASE + "/reports/submit";
-const MAX_ATTEMPTS = 5;
-// Exponential backoff base — attempt 1 waits ~2s, attempt 2 ~4s, etc. Capped
-// below. This only delays *retries within a session*; a claim that fails
-// stays 'failed' and gets picked up again next time sync is triggered
-// (online event / new page load / next background sync wake-up), not on an
-// internal timer that would keep the tab busy while backgrounded.
+const ATTEMPTS_PER_RUN = 3;
 const BACKOFF_BASE_MS = 2000;
-const BACKOFF_CAP_MS = 30_000;
+
+class Rejected extends Error {}
+class SignInNeeded extends Error {}
 
 let syncInFlight = false;
-
-function backoffDelay(attempt: number): number {
-  return Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_CAP_MS);
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,112 +55,93 @@ function buildFormData(claim: OfflineClaim): FormData {
   if (claim.draftId) {
     form.set("draft_id", claim.draftId);
   }
+  form.set("report_id", claim.localId);
   form.set("file", claim.photo, claim.photoName || "evidence.jpg");
   return form;
 }
 
-/**
- * Uploads a single claim. Returns true on success (caller should delete the
- * local copy), false on a retryable failure (network error, 5xx), and
- * throws only for genuinely unrecoverable cases the caller should surface
- * distinctly (e.g. 401 — the farmer's session expired and no retry will help).
- */
-async function uploadClaim(claim: OfflineClaim): Promise<boolean> {
+/** Resolves once the server has the claim. Any plain Error is worth retrying. */
+async function uploadClaim(claim: OfflineClaim): Promise<void> {
+  const token = await accessToken(claim.owner).catch((err) => {
+    // A failed fetch is a network problem. Anything else means the session has ended.
+    throw err instanceof TypeError ? err : new SignInNeeded("Sign in again to send this claim.");
+  });
   const response = await fetch(SUBMIT_URL, {
     method: "POST",
     body: buildFormData(claim),
-    headers: { Authorization: `Bearer ${await accessToken(claim.owner)}` },
+    headers: { Authorization: `Bearer ${token}` },
   });
-
-  if (response.ok) {
-    return true;
-  }
-
-  if (response.status === 401 || response.status === 403) {
-    throw new Error(
-      "Not authenticated — farmer needs to log in again before this claim can sync."
-    );
-  }
-
+  if (response.ok) return;
+  if (response.status === 401) throw new SignInNeeded("Sign in again to send this claim.");
   if (response.status === 404 && claim.draftId) {
-    // The referenced draft_id is gone (already confirmed elsewhere, or
-    // expired). Don't retry forever on something that will never succeed —
-    // surface it as a distinct, non-retryable failure.
-    throw new Error(
-      "Linked draft claim no longer exists — it may already have been confirmed."
-    );
+    throw new Rejected("This weather alert was already confirmed or no longer exists.");
   }
-
-  if (response.status >= 400 && response.status < 500) {
-    // Other 4xx (e.g. validation error) — also not retryable without the
-    // farmer changing something, but we still want it visible as 'failed'
-    // rather than silently retried forever.
-    const body = await response.text().catch(() => "");
-    throw new Error(`Server rejected claim (${response.status}): ${body.slice(0, 200)}`);
+  if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    throw new Rejected(await errorMessage(response));
   }
-
-  // 5xx or network-layer issue — worth retrying.
-  return false;
+  throw new Error("The server is busy.");
 }
 
-async function syncOneClaim(claim: OfflineClaim): Promise<void> {
-  await updateClaimStatus(claim.localId, { syncStatus: "syncing" });
+/** FastAPI sends { detail: string } for our own errors and a list for invalid fields. */
+export async function errorMessage(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null);
+  return typeof body?.detail === "string"
+    ? body.detail
+    : `The server did not accept this claim (${response.status}).`;
+}
 
-  let attempt = claim.syncAttempts;
-  while (attempt < MAX_ATTEMPTS) {
+/** Returns false if there is no point trying the remaining claims now. */
+async function syncOneClaim(claim: OfflineClaim): Promise<boolean> {
+  await updateClaimStatus(claim.localId, { syncStatus: "syncing", rejected: false });
+  for (let attempt = 1; ; attempt += 1) {
     try {
-      const succeeded = await uploadClaim(claim);
-      if (succeeded) {
-        await deleteOfflineClaim(claim.localId);
-        return;
-      }
-      // Retryable failure — back off and try again.
-      attempt += 1;
-      await updateClaimStatus(claim.localId, {
-        syncStatus: "failed",
-        syncAttempts: attempt,
-        lastError: "Server temporarily unavailable — will retry.",
-      });
-      if (attempt < MAX_ATTEMPTS) {
-        await sleep(backoffDelay(attempt));
-      }
+      await uploadClaim(claim);
+      await deleteOfflineClaim(claim.localId);
+      return true;
     } catch (err) {
-      // Non-retryable — mark failed permanently (still visible to the
-      // farmer in the sync status UI, 8.5, with the real reason).
-      await updateClaimStatus(claim.localId, {
-        syncStatus: "failed",
-        syncAttempts: MAX_ATTEMPTS, // stop further auto-retries
-        lastError: err instanceof Error ? err.message : "Unknown sync error.",
-      });
-      return;
+      const syncAttempts = claim.syncAttempts + attempt;
+      if (err instanceof Rejected) {
+        await updateClaimStatus(claim.localId, {
+          syncStatus: "failed", syncAttempts, rejected: true, lastError: err.message,
+        });
+        return true;
+      }
+      if (err instanceof SignInNeeded || attempt >= ATTEMPTS_PER_RUN || !navigator.onLine) {
+        await updateClaimStatus(claim.localId, {
+          syncStatus: "pending",
+          syncAttempts,
+          lastError: err instanceof SignInNeeded
+            ? err.message
+            : "Could not reach the server. It will be sent automatically later.",
+        });
+        return false;
+      }
+      await sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1));
     }
   }
-
-  // Exhausted retries on retryable failures.
-  await updateClaimStatus(claim.localId, {
-    syncStatus: "failed",
-    lastError: `Failed after ${MAX_ATTEMPTS} attempts. Will retry next time you're online.`,
-  });
 }
 
-export async function syncPendingClaims(): Promise<void> {
-  if (syncInFlight) return;
-  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+async function run(includeRejected: boolean): Promise<void> {
+  // One at a time: on a slow rural connection, parallel photo uploads are more
+  // likely to all time out than to finish faster.
+  for (const claim of await getPendingOfflineClaims()) {
+    if (claim.rejected && !includeRejected) continue;
+    if (!(await syncOneClaim(claim))) return;
+  }
+}
 
+export async function syncPendingClaims({ includeRejected = false } = {}): Promise<void> {
+  if (syncInFlight || !navigator.onLine) return;
   syncInFlight = true;
   try {
-    const pending = await getPendingOfflineClaims();
-    if (pending.length === 0) return;
-
-    // Sequential, not Promise.all — on a real rural mobile connection,
-    // parallel multipart photo uploads compete for the same thin pipe and
-    // are more likely to all time out than to finish faster. One at a time
-    // is slower in the best case but far more likely to actually succeed.
-    for (const claim of pending) {
-      await syncOneClaim(claim);
+    if ("locks" in navigator) {
+      await navigator.locks.request("fasalrakshak-sync", { ifAvailable: true }, async (lock) => {
+        if (lock) await run(includeRejected);
+      });
+    } else {
+      await run(includeRejected);
     }
   } finally {
     syncInFlight = false;
   }
 }
-

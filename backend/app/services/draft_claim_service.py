@@ -22,6 +22,7 @@ confirms them with GPS + photo evidence (Task 4), which flips status to
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,10 @@ EVENT_TYPE_TO_INCIDENT_TYPE: dict[str, str] = {
 }
 
 DRAFT_STATUS = "pending_farmer_confirmation"
+
+# The monitor polls hourly, so one storm is detected many times. A farm that already
+# has a claim or draft for the same kind of loss in this window gets no new draft.
+DRAFT_COOLDOWN = timedelta(days=3)
 
 
 def _map_incident_type(event_type: str | None) -> str:
@@ -91,7 +96,17 @@ async def generate_draft_claims_for_event(db: AsyncSession, event: WeatherEvent)
     incident_type = _map_incident_type(event.event_type)
     created = 0
 
+    covered = set((await db.execute(
+        select(LossReport.farm_id).where(
+            LossReport.farm_id.in_([farm.id for farm in farms]),
+            LossReport.incident_type == incident_type,
+            LossReport.incident_time >= event.timestamp - DRAFT_COOLDOWN,
+        )
+    )).scalars())
+
     for farm in farms:
+        if farm.id in covered:
+            continue
         crop = await _pick_active_crop(db, farm.id)
         if crop is None:
             logger.info(
@@ -153,22 +168,20 @@ async def process_pending_weather_events(db: AsyncSession) -> int:
     draft claims. Returns the total number of draft LossReports created
     across all events processed this cycle.
     """
-    result = await db.execute(
-        select(WeatherEvent).where(WeatherEvent.processed.is_(False))
-    )
-    pending_events = list(result.scalars().all())
-
-    if not pending_events:
-        return 0
+    event_ids = (await db.execute(
+        select(WeatherEvent.id).where(WeatherEvent.processed.is_(False))
+    )).scalars().all()
 
     total_created = 0
-    for event in pending_events:
+    for event_id in event_ids:
         try:
+            # Loaded one by one, because a rollback below expires every loaded event.
+            event = await db.get(WeatherEvent, event_id, populate_existing=True)
             total_created += await generate_draft_claims_for_event(db, event)
         except Exception:
             logger.exception(
                 "Failed generating draft claims for weather event %s — leaving "
-                "unprocessed for retry next cycle.", event.id,
+                "unprocessed for retry next cycle.", event_id,
             )
             await db.rollback()
 

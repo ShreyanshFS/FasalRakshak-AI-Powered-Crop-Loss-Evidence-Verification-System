@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import Response
@@ -28,6 +28,7 @@ from app.db.session import get_db
 from app.models.anomaly_flag import AnomalyFlag
 from app.models.case_history import CaseHistory
 from app.models.crop import Crop
+from app.models.evidence import Evidence
 from app.models.farm import Farm
 from app.models.loss_report import LossReport
 from app.models.user import User
@@ -45,7 +46,12 @@ from app.schemas.report import (
 from app.services.certificate_service import generate_certificate_pdf
 from app.services.draft_claim_service import DRAFT_STATUS
 from app.services.pmfby_export_service import compile_pmfby_batch
-from app.services.storage_service import generate_presigned_get_url, upload_bytes
+from app.services.storage_service import (
+    generate_presigned_get_url,
+    object_name_from_url,
+    object_url,
+    upload_bytes,
+)
 from app.workers.consumer import publish_ai_event
 
 router = APIRouter(prefix="/reports", tags=["Loss Reports"])
@@ -82,20 +88,21 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
     from geoalchemy2.shape import to_shape
     point = to_shape(report.location)
 
+    flags_out = [
+        AnomalyFlagOut(
+            flag_type=f.flag_type,
+            severity=f.severity,
+            reason=f.reason,
+            score=float(f.score) if f.score is not None else None,
+        )
+        for f in report.anomaly_flags
+    ]
+
     # Latest AI assessment
     ai_out = None
     if report.ai_assessments:
         latest_ai = report.ai_assessments[-1]
         latest_weather = report.weather_events[-1] if report.weather_events else None
-        flags_out = [
-            AnomalyFlagOut(
-                flag_type=f.flag_type,
-                severity=f.severity,
-                reason=f.reason,
-                score=float(f.score) if f.score is not None else None,
-            )
-            for f in report.anomaly_flags
-        ]
         # Reconstruct blur_score from quality_score inverse (stored on evidence)
         blur_score = 0.0
         quality_score = 0.0
@@ -106,9 +113,11 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
             blur_score = (quality_score / 100.0) * 300.0
 
         ai_out = AIAssessmentOut(
-            crop_detected=latest_ai.crop_prediction,
-            damage_type=latest_ai.damage_type,
-            damage_percentage=float(latest_ai.damage_percentage),
+            crop_detected=latest_ai.crop_prediction if latest_ai.damage_assessed else None,
+            damage_type=latest_ai.damage_type if latest_ai.damage_assessed else None,
+            damage_percentage=(
+                float(latest_ai.damage_percentage) if latest_ai.damage_assessed else None
+            ),
             quality_score=quality_score,
             blur_score=round(blur_score, 2),
             weather_correlation=float(latest_weather.anomaly_score) if latest_weather else 0.0,
@@ -118,7 +127,7 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
     # Latest evidence image URL
     image_url = None
     if report.evidence:
-        obj_name = report.evidence[0].file_url.split(f"{settings.minio_bucket_name}/")[-1]
+        obj_name = object_name_from_url(report.evidence[0].file_url)
         try:
             image_url = generate_presigned_get_url(obj_name)
         except Exception:
@@ -138,11 +147,13 @@ def _build_report_out(report: LossReport, farmer: User, farm: Farm, crop: Crop) 
         crop_type=crop.crop_type,
         incident_type=report.incident_type,
         incident_time=report.incident_time,
+        description=report.description,
         status=report.status,
         priority=report.priority,
         confidence_score=float(report.confidence_score),
         location=LocationOut(lat=point.y, lng=point.x),
         evidence_image_url=image_url,
+        anomaly_flags=flags_out,
         ai_assessment=ai_out,
     )
 
@@ -334,6 +345,7 @@ async def submit_loss_report(
     incident_time: str = Form(...),   # ISO-8601 string
     description: str = Form("", max_length=1000),
     draft_id: uuid.UUID | None = Form(None),
+    report_id: uuid.UUID | None = Form(None),
     file: UploadFile = File(...),
     current_user: User = Depends(require_role("farmer")),
     db: AsyncSession = Depends(get_db),
@@ -346,7 +358,27 @@ async def submit_loss_report(
     creating a brand-new LossReport — the draft row's id, farm_id, and crop_id
     are preserved; the farmer's real GPS + photo evidence overwrite the
     pre-filled placeholder values.
+
+    report_id is an optional id chosen by the client for a new claim. If the
+    connection drops before the reply arrives, the client can send the same claim
+    again and gets the saved one back, not a second claim with a "reused" photo.
     """
+    if report_id is not None and draft_id is None:
+        sent_before = await db.get(LossReport, report_id)
+        if sent_before is not None:
+            if sent_before.farmer_id != current_user.id:
+                raise HTTPException(status.HTTP_409_CONFLICT, "This claim id is already in use.")
+            return StandardResponse(
+                status="success",
+                message="This claim was already received.",
+                data=ReportSubmitResponse(
+                    id=sent_before.id,
+                    confidence_score=float(sent_before.confidence_score),
+                    status=sent_before.status,
+                    priority=sent_before.priority,
+                ),
+            )
+
     existing_draft: LossReport | None = None
     if draft_id is not None:
         draft_result = await db.execute(
@@ -421,6 +453,13 @@ async def submit_loss_report(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="incident_time must be a valid ISO-8601 datetime string.",
         )
+    if parsed_time.tzinfo is None:
+        parsed_time = parsed_time.replace(tzinfo=UTC)
+    if parsed_time > datetime.now(UTC) + timedelta(hours=1):  # allow for a wrong phone clock
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The date of damage cannot be in the future.",
+        )
 
     # ── Create or confirm LossReport record ──────────────────────────────────
     if existing_draft is not None:
@@ -440,6 +479,7 @@ async def submit_loss_report(
         await db.flush()
     else:
         loss_report = LossReport(
+            id=report_id or uuid.uuid4(),
             farmer_id=current_user.id,
             farm_id=farm.id,
             crop_id=crop.id,
@@ -494,16 +534,29 @@ async def submit_loss_report(
     object_name = f"evidence/{loss_report.id}/{uuid.uuid4().hex}.jpg"
     upload_bytes(object_name, image_bytes, content_type=file.content_type or "image/jpeg")
 
+    # Saved with the claim, so an official can see the photo even if the automated
+    # checks fail. The AI pipeline fills in the quality and duplicate fields.
+    db.add(Evidence(
+        loss_report_id=loss_report.id,
+        file_url=object_url(object_name),
+        evidence_type="photo",
+        latitude=lat,
+        longitude=lng,
+    ))
     await db.commit()
 
     # ── Publish event to Redis Stream → triggers AI pipeline ─────────────────
-    await publish_ai_event(
-        redis_url=settings.redis_url,
-        loss_report_id=str(loss_report.id),
-        object_name=object_name,
-        lat=lat,
-        lon=lng,
-    )
+    try:
+        await publish_ai_event(
+            redis_url=settings.redis_url,
+            loss_report_id=str(loss_report.id),
+            object_name=object_name,
+            lat=lat,
+            lon=lng,
+        )
+    except Exception:
+        # The claim is safely stored. The worker finds it and queues it again.
+        log.exception("Could not queue claim %s; the worker will pick it up.", loss_report.id)
 
     return StandardResponse(
         status="success",

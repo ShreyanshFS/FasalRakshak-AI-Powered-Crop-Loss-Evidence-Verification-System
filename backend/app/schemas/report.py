@@ -18,9 +18,10 @@ class AnomalyFlagOut(BaseModel):
 
 
 class AIAssessmentOut(BaseModel):
-    crop_detected: str
-    damage_type: str
-    damage_percentage: float
+    # None while no trained damage model is configured.
+    crop_detected: str | None
+    damage_type: str | None
+    damage_percentage: float | None
     quality_score: float
     blur_score: float
     weather_correlation: float
@@ -37,12 +38,15 @@ class LossReportOut(BaseModel):
     crop_type: str
     incident_type: str
     incident_time: datetime
+    description: str | None = None
     status: str
     priority: str
     confidence_score: float
     confidence_score_label: str = SCORE_LABEL
     location: LocationOut
     evidence_image_url: str | None = None
+    # Also set when automated checks failed and there is no ai_assessment.
+    anomaly_flags: list[AnomalyFlagOut] = []
     ai_assessment: AIAssessmentOut | None = None
 
     model_config = {"from_attributes": True}

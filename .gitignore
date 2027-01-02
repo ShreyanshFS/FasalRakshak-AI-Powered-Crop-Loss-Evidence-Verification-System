@@ -26,3 +26,11 @@ extracted_blueprint.txt
 .DS_Store
 Thumbs.db
 
+# Python build output
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Trained models and training photos
+backend/models/
+backend/dataset/

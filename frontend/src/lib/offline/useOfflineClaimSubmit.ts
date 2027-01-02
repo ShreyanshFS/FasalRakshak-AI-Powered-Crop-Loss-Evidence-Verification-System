@@ -1,4 +1,4 @@
-import { farmerId } from "../session";
+import { API_BASE, accessToken, farmerId } from "../session";
 /**
  * useOfflineClaimSubmit — Phase 8.3
  *
@@ -6,12 +6,6 @@ import { farmerId } from "../session";
  * decision of "submit directly to the API" vs "save to IndexedDB and sync
  * later" so the form component itself doesn't need to know about
  * connectivity state.
- *
- * INTEGRATION NOTE: this hook doesn't know your form's exact field layout —
- * it exposes one `submitClaim()` function that takes the same shape of data
- * your form already collects (matching the backend's multipart fields) plus
- * the photo Blob. Wire your existing submit handler to call this instead of
- * calling `fetch('/api/reports/submit')` directly.
  *
  * Behavior:
  *   - If online: tries the direct API call first (fastest path, no
@@ -23,7 +17,7 @@ import { farmerId } from "../session";
  */
 import { useCallback, useState } from "react";
 import { generateLocalId, saveOfflineClaim } from "./db";
-import { syncPendingClaims } from "./syncEngine";
+import { errorMessage, syncPendingClaims } from "./syncEngine";
 
 export interface ClaimSubmitInput {
   cropType: string;
@@ -45,7 +39,7 @@ export type SubmitOutcome =
   | { status: "queued"; localId: string }
   | { status: "error"; message: string };
 
-function buildFormData(input: ClaimSubmitInput): FormData {
+function buildFormData(input: ClaimSubmitInput, id: string): FormData {
   const form = new FormData();
   form.set("crop_type", input.cropType);
   form.set("incident_type", input.incidentType);
@@ -57,12 +51,12 @@ function buildFormData(input: ClaimSubmitInput): FormData {
   form.set("incident_time", input.incidentTime);
   form.set("description", input.description);
   if (input.draftId) form.set("draft_id", input.draftId);
+  form.set("report_id", id);
   form.set("file", input.photo, input.photoName || "evidence.jpg");
   return form;
 }
 
-async function queueOffline(input: ClaimSubmitInput): Promise<SubmitOutcome> {
-  const localId = generateLocalId();
+async function queueOffline(input: ClaimSubmitInput, localId: string): Promise<SubmitOutcome> {
   const owner = farmerId();
   if (!owner) throw new Error("Sign in as a farmer");
   await saveOfflineClaim({
@@ -93,45 +87,37 @@ export function useOfflineClaimSubmit() {
     async (input: ClaimSubmitInput): Promise<SubmitOutcome> => {
       setIsSubmitting(true);
       try {
-        const isOnline = typeof navigator === "undefined" || navigator.onLine;
+        // The same id is used for the direct attempt and for any later resend, so the
+        // server can tell a repeat from a new claim if only its reply got lost.
+        const id = generateLocalId();
+        if (!navigator.onLine) return await queueOffline(input, id);
 
-        if (!isOnline) {
-          return await queueOffline(input);
-        }
-
+        let response: Response;
         try {
-          const response = await fetch("/api/reports/submit", {
+          response = await fetch(`${API_BASE}/reports/submit`, {
             method: "POST",
-            body: buildFormData(input),
-            credentials: "include",
+            body: buildFormData(input, id),
+            headers: { Authorization: `Bearer ${await accessToken(farmerId() ?? undefined)}` },
           });
-
-          if (response.ok) {
-            const body = await response.json();
-            const serverReportId: string =
-              body?.data?.report_id ?? body?.data?.id ?? body?.report_id ?? "";
-            return { status: "submitted", serverReportId };
-          }
-
-          if (response.status >= 400 && response.status < 500) {
-            // Validation/auth error — retrying offline won't fix this, and
-            // silently queueing a claim the server will just reject again
-            // would hide the real problem from the farmer.
-            const body = await response.text().catch(() => "");
-            return {
-              status: "error",
-              message: `Submission rejected (${response.status}): ${body.slice(0, 200)}`,
-            };
-          }
-
-          // 5xx — treat as a connectivity-class failure, queue for retry.
-          return await queueOffline(input);
         } catch {
-          // fetch() threw — genuine network failure even though
-          // navigator.onLine said we were online (happens on flaky rural
-          // connections). Queue rather than lose the submission.
-          return await queueOffline(input);
+          // The connection dropped, or the session could not be renewed. Keep the claim.
+          return await queueOffline(input, id);
         }
+
+        if (response.ok) {
+          const body = await response.json();
+          return { status: "submitted", serverReportId: body.data.id };
+        }
+        if (response.status === 401 || response.status === 429 || response.status >= 500) {
+          return await queueOffline(input, id);
+        }
+        // Sending it again would not help, so tell the farmer what is wrong.
+        return { status: "error", message: await errorMessage(response) };
+      } catch (err) {
+        return {
+          status: "error",
+          message: err instanceof Error ? err.message : "Could not save the claim on this device.",
+        };
       } finally {
         setIsSubmitting(false);
         // Opportunistically kick a sync in case this submission succeeded
